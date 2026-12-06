@@ -1589,7 +1589,7 @@ final class ChatAccessModeTests: XCTestCase {
     }
 
     func testApprovalGatePreventsDispatchUntilConfirmedAndStopsDeniedOrCancelledCalls() async throws {
-        for operation: ChatToolOperation in [.command, .sensitive] {
+        for operation: ChatToolOperation in [.flaggedCommand, .sensitive] {
             for resolution in ["confirm", "deny", "cancel", "confirmThenCancel"] {
                 let gate = ChatToolConsentGate()
                 let id = UUID()
