@@ -109,6 +109,15 @@ RECOVERY_NOTE_BYTES = 800
 RECOVERY_MIN_NOTE_BYTES = 96
 RECOVERY_MAX_BYTES = 8192
 INSTRUCTION_ROLES = ("system", "developer")
+# Resume on a stopped reply: the app sends the reply so far as the last message with this flag, for the bundled server
+# to extend in place, and accepts the answer only with the header. Engines cannot extend a reply (Splash: incoai/splash
+# issue 1026), so the overlay asks the model to carry on instead.
+CONTINUE_FIELD = "continue_final_message"
+CONTINUATION_HEADER = "X-MLX-Continuation"
+CONTINUE_PROMPT = ("Your reply above was cut off. Continue it from the exact point where it stops, as if it had never "
+                   "been interrupted. Do not repeat anything already written and do not acknowledge this message. Start "
+                   "with exactly the characters that come next: the rest of the word if it stops partway through one, "
+                   "and a leading space or line break where one belongs.")
 # The warm-up only has to make the engine process the prompt, so it asks for as little output as can be asked.
 WARM_UP_OUTPUT_TOKENS = 1
 
@@ -377,6 +386,27 @@ def _with_context(history: Any, context: tuple[str | None, str | None], typed: b
     if current is not None:
         items.append(user(current))
     return items
+
+
+def _text_of(content: Any) -> str:
+    """The text of a message's content, whether a string or a list of parts."""
+    if isinstance(content, list):
+        return "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    return content if isinstance(content, str) else ""
+
+
+def continuation_history(history: Any, typed: bool) -> tuple[list[Any], bool] | None:
+    """The history to send for Resume, and whether the model carries on from text already shown; None when the history
+    does not end with the stopped reply. The reply stays as the last assistant turn and a user turn asks the model to
+    carry on from where it stops. A reply stopped before any visible text has nothing to carry on from, so it is dropped
+    and the answer starts again. Approximate by design: the model can repeat or reformat the end of the reply."""
+    if not (isinstance(history, list) and history and isinstance(history[-1], dict)
+            and history[-1].get("role") == "assistant"):
+        return None
+    if not _text_of(history[-1].get("content")).strip():
+        return history[:-1], False
+    turn = {"role": "user", "content": CONTINUE_PROMPT}
+    return [*history, {"type": "message", **turn} if typed else turn], True
 
 
 def warm_up_body(body: dict[str, Any], history_key: str) -> dict[str, Any]:
@@ -1037,7 +1067,7 @@ async def forward(request: Any, payload: dict[str, Any], engine: dict[str, str])
             status_code=501,
         )
     body = with_engine_thinking(
-        {key: value for key, value in payload.items() if key not in (TRANSIENT_FIELD, RECOVERY_FIELD)})
+        {key: value for key, value in payload.items() if key not in (TRANSIENT_FIELD, RECOVERY_FIELD, CONTINUE_FIELD)})
     body["model"] = engine.get("model", payload["model"])
     threshold = compaction_threshold(body) if path == "/responses" else None
     if path == "/responses":
@@ -1045,6 +1075,14 @@ async def forward(request: Any, payload: dict[str, Any], engine: dict[str, str])
         body = responses_body_for_engine(body)
     history_key = "input" if path == "/responses" else "messages"
     context = request_context(payload, body.get(history_key))
+    resumed = (continuation_history(body.get(history_key), typed=path == "/responses")
+               if payload.get(CONTINUE_FIELD) is True else None)
+    if resumed is not None:
+        # As the bundled server does when continuing: no current-state block after the reply, and no compaction.
+        body[history_key], carries_on = resumed
+        threshold, context = None, (context[0], None)
+        if carries_on:
+            body["thinking_token_budget"] = 0  # the reasoning behind the reply so far was already given
     if "tools" in body:
         # The app writes each tool definition's keys in a different order on every request, and the engine's
         # prefix cache matches raw text, so unsorted tools re-prefill the whole tool block on every turn.
@@ -1095,6 +1133,8 @@ async def forward(request: Any, payload: dict[str, Any], engine: dict[str, str])
         _stop_prefill(prefill_task)
         raise
     passthrough = {k: v for k, v in response.headers.items() if k.lower() not in HOP_HEADERS}
+    if resumed is not None:
+        passthrough[CONTINUATION_HEADER] = "1"
     if _is_event_stream(response):
         stream = relay(response)
         if reporter is not None:

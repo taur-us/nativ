@@ -1504,6 +1504,73 @@ class WarmUpTests(unittest.TestCase):
                 self.assertEqual(len(StubClient.sent), 1)
 
 
+class ContinuationTests(unittest.TestCase):
+    """Resume sends the stopped reply as the last message with `continue_final_message`; the engine cannot extend it
+    in place, so the model is asked to carry on, and the answer is marked as a continuation for the app to accept."""
+
+    STOPPED = {"type": "message", "role": "assistant", "content": "The three steps are: first, open the"}
+
+    def setUp(self):
+        self.module = load_module()
+        StubClient.sent, StubClient.script, StubClient.posted, StubClient.post_script = [], [], [], []
+        StubClient.metrics_text = ""
+
+    def forward(self, payload, path="/v1/responses", chunks=(b"data: [DONE]\n\n",)):
+        request = SimpleNamespace(url=SimpleNamespace(path=path), headers={})
+        StubClient.script = [UpstreamResponse(content_type="text/event-stream", chunks=chunks)]
+        response = asyncio.run(self.module.forward(request, {"model": "qwen", "stream": True, **payload}, ENGINE))
+
+        async def drain():
+            return [chunk async for chunk in response.content]
+        asyncio.run(drain())
+        return response, StubClient.sent[0].json
+
+    def test_resume_asks_the_model_to_carry_on_from_the_reply_and_marks_the_answer(self):
+        user = {"type": "message", "role": "user", "content": "how?"}
+        response, sent = self.forward({"input": [user, self.STOPPED], "continue_final_message": True,
+                                       "enable_thinking": True, "thinking_budget": 4096})
+        self.assertEqual(sent["input"][:2], [user, {"type": "message", "role": "assistant", "content": self.STOPPED["content"]}])
+        self.assertEqual(sent["input"][2:], [{"type": "message", "role": "user", "content": self.module.CONTINUE_PROMPT}])
+        self.assertNotIn("continue_final_message", sent)
+        self.assertEqual(sent["thinking_token_budget"], 0)
+        self.assertEqual(sent["chat_template_kwargs"], {"enable_thinking": True})
+        self.assertEqual(response.headers["X-MLX-Continuation"], "1")
+
+    def test_resume_on_chat_completions_appends_a_chat_message(self):
+        messages = [{"role": "user", "content": "how?"},
+                    {"role": "assistant", "content": [{"type": "text", "text": "first, open"}], "reasoning_content": "r"}]
+        response, sent = self.forward({"messages": messages, "continue_final_message": True}, "/v1/chat/completions")
+        self.assertEqual(sent["messages"], [*messages, {"role": "user", "content": self.module.CONTINUE_PROMPT}])
+        self.assertEqual(response.headers["X-MLX-Continuation"], "1")
+
+    def test_a_reply_stopped_before_any_text_is_answered_again(self):
+        thinking_only = {"type": "message", "role": "assistant", "content": "  ", "reasoning_content": "Let me"}
+        user = {"type": "message", "role": "user", "content": "how?"}
+        response, sent = self.forward({"input": [user, thinking_only], "continue_final_message": True,
+                                       "thinking_budget": 4096})
+        self.assertEqual(sent["input"], [user])
+        self.assertEqual(sent["thinking_token_budget"], 4096)
+        self.assertEqual(response.headers["X-MLX-Continuation"], "1")
+
+    def test_resume_sends_no_current_state_block_and_never_compacts(self):
+        payload = {"input": [*chat_history(), self.STOPPED], "continue_final_message": True, "transient_context": "NOW",
+                   "context_management": [{"type": "compaction", "compact_threshold": 500}]}
+        _, sent = self.forward(payload, chunks=(completed_event(1000) + b"\n\n",))
+        self.assertEqual(sent["input"][-1]["content"], self.module.CONTINUE_PROMPT)
+        self.assertNotIn("NOW", json.dumps(sent))
+        self.assertEqual(StubClient.posted, [], "neither a warm-up nor a compaction summary")
+
+    def test_an_ordinary_request_is_not_marked_as_a_continuation(self):
+        user = {"type": "message", "role": "user", "content": "how?"}
+        for payload in ({"input": [user]}, {"input": [user, self.STOPPED]},
+                        {"input": [user], "continue_final_message": True}):
+            with self.subTest(payload=payload):
+                StubClient.sent = []
+                response, sent = self.forward(payload)
+                self.assertEqual(sent["input"], payload["input"])
+                self.assertNotIn("X-MLX-Continuation", response.headers)
+
+
 ANSWER = b'data: {"type": "response.output_text.delta", "delta": "hi"}\n\n'
 
 

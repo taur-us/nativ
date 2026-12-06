@@ -106,6 +106,13 @@ as before. The file is read per request, so edits apply without a restart.
   chat's thinking switch is left as it is: Splash renders the prompt differently with thinking off, which
   would make it re-read the whole conversation. The newest tool-call batch is always kept intact. If the
   summary fails, the chat continues uncompacted.
+- Resuming a stopped reply sends the reply so far with `continue_final_message`, for the bundled server
+  to extend in place. Engines such as Splash cannot extend a reply, so it is kept as the last assistant
+  turn and a short user turn asks the model to carry on from exactly where it stops, with a thinking
+  budget of zero; the answer carries `X-MLX-Continuation: 1`, so the app appends it to the reply. As in
+  the bundled server, the current state is left out and nothing is compacted. This is approximate: the
+  model can repeat or reformat the end of the reply. A reply stopped before any visible text is answered
+  again from the start.
 - While an engine's `/status` reports it ready, `/health` and `/metrics` show the listed model as loaded
   with the engine's context size, so the app sizes its compaction threshold from it. The engine's
   `/metrics` memory in use is passed to the app as the peak-memory figure (the engine has no per-reply peak),
