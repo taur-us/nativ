@@ -158,7 +158,7 @@ def load_model_config(model_dir: Path) -> dict[str, Any]:
 def model_type_of(config: Mapping[str, Any]) -> str:
     model_type = config.get(MODEL_TYPE_FIELD)
     if not isinstance(model_type, str) or not normalize_model_type(model_type):
-        raise RegistrationError(f"model config has no usable {MODEL_TYPE_FIELD}: {config!r}")
+        raise RegistrationError(f"model config has no usable {MODEL_TYPE_FIELD} (found {model_type!r})")
     return model_type
 
 
