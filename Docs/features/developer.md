@@ -60,8 +60,10 @@ python3 scripts/register_external_model.py add \
 ```
 
 When the model's type is unknown to the bundled runtime, pass `--present-as` with a text-generation
-type it knows. That only changes what Nativ's capability check reads: the engine serves the real model,
-and Nativ's bundled runtime never loads it. The tool keeps a backup of an existing engines file and
+type it knows. For example, Qwen4-35B-A3B (`model_type` `qwen4_moe`) is newer than the bundled mlx-vlm
+0.8.1; served by an outside engine, it works in Nativ with `--present-as qwen3_5_moe`. That only changes
+what Nativ's capability check reads: the engine serves the real model, and Nativ's bundled runtime never
+loads it. The tool keeps a backup of an existing engines file and
 refuses an existing cache folder unless you pass `--replace`; `remove --id local/Example-Model` undoes
 both steps. The hub cache is `~/.cache/huggingface/hub` and the engines file is
 `~/Library/Application Support/Nativ/remote-engines.json` unless `--hub-cache` or `--engines` say
