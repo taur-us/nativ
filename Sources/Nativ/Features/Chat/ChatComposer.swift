@@ -1574,8 +1574,8 @@ private extension ChatAccessMode {
     var accessDescription: String {
         switch self {
         case .standard: "Ask before work-pane and sensitive actions"
-        case .medium: "Browse and edit; ask before sensitive actions"
-        case .fullAccess: "Ask only before commands and scripts"
+        case .medium: "Browse, edit, run unflagged commands; ask before sensitive actions"
+        case .fullAccess: "Never ask; blocked commands stay blocked"
         }
     }
 }
@@ -1691,7 +1691,9 @@ private struct ChatAccessComparison: View {
                 row("Browser: open, search, navigate, back, forward, reload", operation: .workPane)
                 row("Browser: click, type, or upload attachments", operation: .sensitive)
                 row("Interrupt a terminal command", operation: .workPane)
-                row("Run commands or custom scripts", operation: .command)
+                row("Run commands the safety check does not flag", operation: .command)
+                row("Run flagged commands (such as sudo, recursive deletes, force pushes) or custom scripts",
+                    operation: .flaggedCommand)
                 row("Filesystem MCP: read, list, search, and ordinary edits", operation: .routine)
                 row("Filesystem MCP: protected writes or moves", operation: .sensitive)
                 row("Other MCP tools and custom endpoints", operation: .external)

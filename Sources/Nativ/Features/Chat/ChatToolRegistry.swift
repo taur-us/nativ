@@ -630,7 +630,8 @@ enum ChatAccessMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .routine: false
         case .workPane: self == .standard
         case .sensitive: self != .fullAccess
-        case .command: true
+        case .command: self == .standard
+        case .flaggedCommand: self != .fullAccess
         case .external: false
         }
     }
@@ -639,25 +640,27 @@ enum ChatAccessMode: String, Codable, CaseIterable, Identifiable, Sendable {
 
 /// Classifies effects independently of the selected approval mode.
 enum ChatToolOperation: CaseIterable, Sendable {
-    case routine, workPane, sensitive, command, external
+    case routine, workPane, sensitive, command, flaggedCommand, external
 
+    /// `command` is the shell command the call would run, when it runs one.
     static func classify(
         toolName: String?, customKind: CustomToolKind?, workAction: ChatWorkRequest.Action?,
-        isMCP: Bool, usesNativeFilesystem: Bool, protectedWrite: Bool
+        isMCP: Bool, usesNativeFilesystem: Bool, protectedWrite: Bool, command: String?
     ) -> Self {
         if let customKind {
             switch customKind {
-            case .script: return .command
+            case .script: return .flaggedCommand  // the script's own commands cannot be checked here
             case .endpoint: return .external
             }
         }
         if isMCP {
             return usesNativeFilesystem ? (protectedWrite ? .sensitive : .routine) : .external
         }
-        if toolName == ChatTerminalToolRegistry.toolName { return .command }
+        if toolName == ChatTerminalToolRegistry.toolName { return checked(command) }
         if toolName == ChatWorkToolRegistry.toolName {
             guard let workAction else { return .sensitive }
-            return work(workAction)
+            let operation = work(workAction)
+            return operation == .command ? checked(command) : operation
         }
         if protectedWrite || toolName == ChatSwitchModelToolRegistry.toolName { return .sensitive }
         return .routine
@@ -671,6 +674,14 @@ enum ChatToolOperation: CaseIterable, Sendable {
         case .list, .attachments, .read, .create, .update, .open, .search, .inspect,
              .navigate, .back, .forward, .reload, .interrupt: .workPane
         }
+    }
+
+    /// A command the safety policy warns about, or one that cannot be seen, asks in more access modes.
+    private static func checked(_ command: String?) -> Self {
+        guard let command, TerminalCommandSafetyPolicy.assess(command: command).warnings.isEmpty else {
+            return .flaggedCommand
+        }
+        return .command
     }
 }
 

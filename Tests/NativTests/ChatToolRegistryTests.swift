@@ -1535,8 +1535,8 @@ final class ChatAccessModeTests: XCTestCase {
     func testApprovalMatrix() {
         let cases: [(ChatToolOperation, [Bool])] = [
             (.routine, [false, false, false]), (.workPane, [true, false, false]),
-            (.sensitive, [true, true, false]), (.command, [true, true, true]),
-            (.external, [false, false, false]),
+            (.sensitive, [true, true, false]), (.command, [true, false, false]),
+            (.flaggedCommand, [true, true, false]), (.external, [false, false, false]),
         ]
         for (operation, expected) in cases {
             XCTAssertEqual(ChatAccessMode.allCases.map { $0.requiresApproval(for: operation) }, expected)
@@ -1565,12 +1565,20 @@ final class ChatAccessModeTests: XCTestCase {
         }
         XCTAssertEqual(ChatToolOperation.work(.run), .command)
         func classify(_ name: String, _ kind: CustomToolKind? = nil, mcp: Bool = false,
-                      filesystem: Bool = false, protected: Bool = false) -> ChatToolOperation {
-            ChatToolOperation.classify(toolName: name, customKind: kind, workAction: nil,
-                                      isMCP: mcp, usesNativeFilesystem: filesystem, protectedWrite: protected)
+                      filesystem: Bool = false, protected: Bool = false, work: ChatWorkRequest.Action? = nil,
+                      command: String? = nil) -> ChatToolOperation {
+            ChatToolOperation.classify(toolName: name, customKind: kind, workAction: work,
+                                      isMCP: mcp, usesNativeFilesystem: filesystem, protectedWrite: protected,
+                                      command: command)
         }
-        XCTAssertEqual(classify("terminal"), .command)
-        XCTAssertEqual(classify("custom__script", .script), .command)
+        XCTAssertEqual(classify("terminal", command: "ls -la"), .command)
+        XCTAssertEqual(classify("terminal", command: "sudo ls"), .flaggedCommand)
+        XCTAssertEqual(classify("terminal", command: "git push --force origin main"), .flaggedCommand)
+        XCTAssertEqual(classify("terminal"), .flaggedCommand, "a command that cannot be checked counts as flagged")
+        XCTAssertEqual(classify("chat_work", work: .run, command: "swift test"), .command)
+        XCTAssertEqual(classify("chat_work", work: .run, command: "rm -rf build"), .flaggedCommand)
+        XCTAssertEqual(classify("chat_work", work: .read, command: "sudo ls"), .workPane)
+        XCTAssertEqual(classify("custom__script", .script), .flaggedCommand)
         XCTAssertEqual(classify("custom__endpoint", .endpoint), .external)
         XCTAssertEqual(classify("switch_model"), .sensitive)
         XCTAssertEqual(classify("patch", protected: true), .sensitive)

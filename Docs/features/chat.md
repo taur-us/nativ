@@ -456,18 +456,24 @@ The composer’s icon-only access button with a circular hover highlight opens a
 Existing and new chats default to Standard. The selection is saved with the chat
 and captured when a request is submitted; changing it affects new requests.
 
-Standard preserves the existing tool confirmation behavior. Medium automatically allows
-work-pane reads, creation, edits, browsing/navigation, and terminal interruption. It asks
-before browser click/type/upload, protected filesystem writes, model switching, and all
-commands/scripts. Ordinary built-in file operations remain automatic. The native filesystem
+Standard preserves the existing tool confirmation behavior, including asking before every
+command. Medium automatically allows work-pane reads, creation, edits, browsing/navigation,
+terminal interruption, and commands the safety check does not flag. It asks before browser
+click/type/upload, protected filesystem writes, model switching, flagged commands, and custom
+scripts. Ordinary built-in file operations remain automatic. The native filesystem
 MCP adapter follows the same protected-path rules. Other MCP servers and custom endpoints
 run automatically in all three access modes.
 
-Full access automatically
-allows non-execution tool operations, including browser interactions, work-pane edits,
-protected file writes, model switching, and interrupting a terminal command. Native
-`terminal`, `chat_work` with `action: run`, and custom script tools still require
-confirmation for every execution. Cancellation and denial prevent execution.
+A command run by native `terminal` or `chat_work` with `action: run` is flagged when the
+safety check warns about it: sudo, recursive deletion, broad permission or ownership changes,
+downloads piped into an interpreter, destructive Git operations, stopping processes or
+services, deletion through `find`, destructive database statements, sensitive system or
+credential paths, and inline interpreter code. Custom script tools count as flagged, because
+the commands they run are not visible to the check.
+
+Full access automatically allows every tool operation, including browser interactions,
+work-pane edits, protected file writes, model switching, and every command and custom script
+that is not blocked. Cancellation and denial prevent execution.
 
 Full access does not disable command safety blocks, authorized filesystem roots,
 sensitive-path blocks, revision checks, or terminal state validation. MCP servers

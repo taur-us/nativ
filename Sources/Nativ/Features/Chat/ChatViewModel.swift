@@ -3089,10 +3089,12 @@ final class ChatViewModel: ObservableObject {
                 let workRequest = try? workRequestAtConsent?.get()
                 let isNativeTerminal = customTool == nil && !isMCP
                     && toolName == ChatTerminalToolRegistry.toolName
+                var commandText = workRequest?.command
                 if isNativeTerminal {
                     do {
-                        try ChatTerminalToolExecutor().preflight(
-                            call: toolCall, defaultWorkingDirectory: queuedRequest.toolScope.terminalWorkingDirectory)
+                        commandText = try ChatTerminalToolExecutor().preflight(
+                            call: toolCall, defaultWorkingDirectory: queuedRequest.toolScope.terminalWorkingDirectory
+                        ).command
                     } catch {
                         updateToolMessage(toolMessageID, in: queuedRequest.sessionID, status: .failed,
                                           content: ChatTerminalToolExecutor().failurePayload(error: error), attachments: [])
@@ -3114,7 +3116,8 @@ final class ChatViewModel: ObservableObject {
                 }
                 let operation = ChatToolOperation.classify(
                     toolName: toolName, customKind: customTool?.kind, workAction: workRequest?.action,
-                    isMCP: isMCP, usesNativeFilesystem: usesNativeFilesystem, protectedWrite: protectedWrite)
+                    isMCP: isMCP, usesNativeFilesystem: usesNativeFilesystem, protectedWrite: protectedWrite,
+                    command: commandText)
                 let consent = await toolConsentGate.authorize(
                     operation, mode: queuedRequest.accessMode, id: toolMessageID, sessionID: queuedRequest.sessionID
                 ) {
