@@ -1036,7 +1036,23 @@ struct ChatComposer<ContextHeader: View>: View {
         [
             drafterPickerSection(for: modelID, profile: profile),
             reasoningPickerSection(for: modelID, profile: profile),
+            settingsProfilePickerSection,
         ].compactMap { $0 }
+    }
+
+    private var settingsProfilePickerSection: ComposerModelPickerSecondarySection? {
+        let profiles = model.settings.settingsProfiles
+        guard !profiles.isEmpty else { return nil }
+        let selected = profiles.first { $0.id == viewModel.currentSettingsProfileID }
+        return ComposerModelPickerSecondarySection(
+            id: "settings-profile",
+            title: "Profile",
+            selectedID: selected?.id.uuidString ?? "",
+            selectedLabel: selected?.name ?? "App settings",
+            options: [ComposerModelPickerSecondaryOption(id: "", title: "App settings", detail: "")]
+                + profiles.map { ComposerModelPickerSecondaryOption(id: $0.id.uuidString, title: $0.name, detail: "") },
+            onSelect: { viewModel.setSettingsProfile(UUID(uuidString: $0)) }
+        )
     }
 
     private func modelPickerProfile(for modelID: String) -> ModelConfigProfile {
