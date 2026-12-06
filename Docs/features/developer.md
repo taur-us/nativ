@@ -45,6 +45,28 @@ List the models in `~/Library/Application Support/Nativ/remote-engines.json`:
 }
 ```
 
+Two more steps are needed before the app lists and uses such a model. The app only lists a model
+that has a Hugging Face cache folder: `models--<org>--<name>/refs/main` and a snapshot folder holding
+the model's files. It also reads the top-level `model_type` in the snapshot's `config.json` and checks
+it against the bundled runtime's `model-capabilities.json` to decide whether the model does text, tools
+and reasoning. For an externally served model that check is wrong, because the bundled runtime never
+loads it. `scripts/register_external_model.py` does both steps and writes the engines entry:
+
+```sh
+python3 scripts/register_external_model.py add \
+  --id local/Example-Model \
+  --model-dir /path/to/model/files \
+  --base-url http://127.0.0.1:8091/v1
+```
+
+When the model's type is unknown to the bundled runtime, pass `--present-as` with a text-generation
+type it knows. That only changes what Nativ's capability check reads: the engine serves the real model,
+and Nativ's bundled runtime never loads it. The tool keeps a backup of an existing engines file and
+refuses an existing cache folder unless you pass `--replace`; `remove --id local/Example-Model` undoes
+both steps. The hub cache is `~/.cache/huggingface/hub` and the engines file is
+`~/Library/Application Support/Nativ/remote-engines.json` unless `--hub-cache` or `--engines` say
+otherwise.
+
 Chat Completions and Responses requests for a listed model are forwarded to its engine and streamed
 back, and are recorded in the same analytics as in-process requests. Models not listed run in-process
 as before. The file is read per request, so edits apply without a restart.
