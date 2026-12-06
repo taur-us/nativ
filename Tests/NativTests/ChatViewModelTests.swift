@@ -6,6 +6,43 @@ import XCTest
 
 @MainActor
 final class ChatViewModelTests: XCTestCase {
+    func testSessionWithoutSettingsProfileDecodesAndSelectedProfileRoundTrips() throws {
+        var session = ChatSession(id: UUID(), title: "Legacy", createdAt: .now, updatedAt: .now, messages: [])
+        let encoder = JSONEncoder()
+        let legacyData = try encoder.encode(session)
+        let legacyObject = try XCTUnwrap(JSONSerialization.jsonObject(with: legacyData) as? [String: Any])
+        XCTAssertNil(legacyObject["settingsProfileID"])
+        XCTAssertNil(try JSONDecoder().decode(ChatSession.self, from: legacyData).settingsProfileID)
+        session.settingsProfileID = UUID()
+        XCTAssertEqual(try JSONDecoder().decode(ChatSession.self, from: encoder.encode(session)), session)
+    }
+
+    func testBranchAndArchivePreserveSettingsProfile() throws {
+        let session = ChatSession(id: UUID(), title: "Source", createdAt: .now, updatedAt: .now,
+                                  messages: [], settingsProfileID: UUID())
+        XCTAssertEqual(ChatConversationBranch.make(from: session, messages: []).settingsProfileID, session.settingsProfileID)
+        let archive = ChatArchive(chat: session, modelRepositoryID: "org/model", systemPrompt: "")
+        XCTAssertEqual(archive.chat.settingsProfileID, session.settingsProfileID)
+        let decoded = try JSONDecoder().decode(ChatArchive.self, from: JSONEncoder().encode(archive))
+        XCTAssertEqual(decoded.chat.settingsProfileID, session.settingsProfileID)
+        XCTAssertEqual(try ChatArchiveCodec.importedSession(from: decoded).settingsProfileID, session.settingsProfileID)
+    }
+
+    func testNewChatUsesLiveDefaultSettingsProfile() async throws {
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".lane/session-default-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var defaultID: UUID? = UUID()
+        let chat = ChatViewModel(sessionDirectory: directory, defaultSettingsProfileID: { defaultID })
+        while chat.isLoadingSessions { await Task.yield() }
+        let firstID = try XCTUnwrap(chat.currentSessionID)
+        XCTAssertEqual(chat.currentSettingsProfileID, defaultID)
+        defaultID = UUID()
+        chat.createSession(projectID: UUID())
+        XCTAssertNotEqual(chat.currentSessionID, firstID)
+        XCTAssertEqual(chat.currentSettingsProfileID, defaultID)
+    }
+
     func testCachedTokensFollowTheSelectedChatInEachWindow() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -37,6 +37,7 @@ struct ChatSession: Identifiable, Equatable, Codable {
     var worktree: ChatGitWorktree? = nil
     var workFilesInWorktree: Bool? = nil
     var accessMode: ChatAccessMode? = nil
+    var settingsProfileID: UUID? = nil
 
     mutating func capturePersonalization(_ personalization: NativPersonalization) {
         guard personalizationSnapshot == nil else { return }

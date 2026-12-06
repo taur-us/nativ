@@ -337,14 +337,18 @@ final class ChatViewModel: ObservableObject {
     private var persistedDataChangeCancellable: AnyCancellable?
     private var pendingPersistedSessionIDs: Set<UUID> = []
 
+    private let defaultSettingsProfileID: () -> UUID?
+
     init(
         windowID: UUID = UUID(),
         persistedDataChanges: PersistedDataChangeHub = .init(),
         inferenceActivity: InferenceActivityCoordinator = .init(),
         projectStore: ChatProjectStore = .init(),
         sessionDirectory: URL? = nil,
-        searchLibrary: ChatSearchLibrary = .init()
+        searchLibrary: ChatSearchLibrary = .init(),
+        defaultSettingsProfileID: @escaping () -> UUID? = { nil }
     ) {
+        self.defaultSettingsProfileID = defaultSettingsProfileID
         self.windowID = windowID
         self.persistedDataChanges = persistedDataChanges
         self.inferenceActivity = inferenceActivity
@@ -365,7 +369,8 @@ final class ChatViewModel: ObservableObject {
                 title: ChatSession.newChatTitle,
                 createdAt: now,
                 updatedAt: now,
-                messages: []
+                messages: [],
+                settingsProfileID: defaultSettingsProfileID()
             )
         )
 
@@ -1465,7 +1470,8 @@ final class ChatViewModel: ObservableObject {
             createdAt: createdAt,
             updatedAt: createdAt,
             messages: [],
-            projectID: projectID
+            projectID: projectID,
+            settingsProfileID: defaultSettingsProfileID()
         )
 
         persistCurrentSession(updateTimestamp: false)
@@ -1618,6 +1624,29 @@ final class ChatViewModel: ObservableObject {
     }
 
     var currentAccessMode: ChatAccessMode { currentSession?.accessMode ?? .standard }
+
+    var currentSettingsProfileID: UUID? { currentSession?.settingsProfileID }
+
+    func setSettingsProfile(_ id: UUID?) {
+        guard !isLoadingSessions, let currentSessionID, canModifySession(currentSessionID),
+              !isCurrentSessionSending else { return }
+        try? setSettingsProfile(id, in: currentSessionID)
+    }
+
+    func setSettingsProfile(_ id: UUID?, in sessionID: UUID) throws {
+        guard var session = sessionID == currentSessionID ? currentSessionSnapshot
+                : storedSessions.first(where: { $0.id == sessionID }), canModifySession(sessionID) else {
+            throw ChatWorkError.unavailable
+        }
+        session.settingsProfileID = id
+        guard saveSession(session) else {
+            throw ChatWorkError.invalid("The profile could not be saved. Try again.")
+        }
+        if currentSessionID == sessionID { currentSession = session }
+        upsertStoredSession(session)
+        refreshSessionList()
+        objectWillChange.send()
+    }
 
     func setAccessMode(_ mode: ChatAccessMode) {
         guard !isLoadingSessions, let currentSessionID, canModifySession(currentSessionID), !isCurrentSessionSending,
@@ -2043,7 +2072,7 @@ final class ChatViewModel: ObservableObject {
         }
         if let error = settings.structuredOutputValidationError { throw ChatWorkError.invalid(error) }
         if let importedSystemPrompt = currentSession?.importedSystemPrompt { settings.systemPrompt = importedSystemPrompt }
-        return settings
+        return settings.applyingSettingsProfile(id: currentSession?.settingsProfileID)
     }
 
     /// All submissions save before generation. Composer state belongs to the caller.

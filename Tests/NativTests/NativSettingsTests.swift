@@ -35,6 +35,50 @@ final class NativSettingsTests: XCTestCase {
         XCTAssertEqual(profile, defaults)
     }
 
+    func testApplyingSettingsProfileCopiesEveryRequestFieldButKeepsLoadSettings() {
+        let source = NativSettings(
+            maxTokens: 4096, temperature: 0.8, topK: 40, topP: 0.9, minP: 0.05,
+            repetitionPenaltyEnabled: true, repetitionPenalty: 1.3,
+            thinkingEnabled: true, thinkingBudgetEnabled: true, thinkingBudget: 2048
+        )
+        let profile = ChatSettingsProfile(name: "Writing", settings: source, systemPromptAddition: "Be vivid.")
+        let base = NativSettings(
+            maxKVSize: 8192, systemPrompt: "Base instructions", kvQuantizationEnabled: true,
+            kvBits: 4, kvGroupSize: 128, quantizedKVStart: 64,
+            speculativeDecodingEnabled: true, draftModelID: "org/draft", draftKind: "mtp", draftBlockSize: 4
+        )
+        let applied = base.applying(profile)
+        XCTAssertEqual(ChatSettingsProfile(id: profile.id, name: profile.name, settings: applied,
+                                           systemPromptAddition: profile.systemPromptAddition), profile)
+        XCTAssertEqual(applied.systemPrompt, "Base instructions\n\nBe vivid.")
+        XCTAssertEqual(applied.maxKVSize, base.maxKVSize)
+        XCTAssertEqual(applied.kvQuantizationEnabled, base.kvQuantizationEnabled)
+        XCTAssertEqual(applied.kvBits, base.kvBits)
+        XCTAssertEqual(applied.kvGroupSize, base.kvGroupSize)
+        XCTAssertEqual(applied.quantizedKVStart, base.quantizedKVStart)
+        XCTAssertEqual(applied.speculativeDecodingEnabled, base.speculativeDecodingEnabled)
+        XCTAssertEqual(applied.draftModelID, base.draftModelID)
+        XCTAssertEqual(applied.draftKind, base.draftKind)
+        XCTAssertEqual(applied.draftBlockSize, base.draftBlockSize)
+        XCTAssertEqual(base.systemPrompt, "Base instructions")
+    }
+
+    func testSettingsProfileEmptyAdditionKeepsPromptAndEmptyPromptHasNoLeadingBlankLine() {
+        let profile = ChatSettingsProfile(systemPromptAddition: "Extra instructions")
+        XCTAssertEqual(NativSettings(systemPrompt: "").applying(profile).systemPrompt, "Extra instructions")
+        XCTAssertEqual(NativSettings(systemPrompt: "Base").applying(ChatSettingsProfile()).systemPrompt, "Base")
+    }
+
+    func testDeletedSettingsProfileFallsBackToAppSettings() {
+        var settings = NativSettings(temperature: 0.2)
+        let profile = ChatSettingsProfile(settings: NativSettings(temperature: 0.8))
+        settings.settingsProfiles = [profile]
+        XCTAssertEqual(settings.applyingSettingsProfile(id: profile.id).temperature, 0.8)
+        settings.settingsProfiles.removeAll()
+        XCTAssertEqual(settings.applyingSettingsProfile(id: profile.id), settings)
+        XCTAssertEqual(settings.applyingSettingsProfile(id: nil), settings)
+    }
+
     func testResetModelConfigurationKeepsFoldersSelectionsAndPersonalSettings() {
         var settings = NativSettings(modelSearchPath: "/Volumes/Models", additionalModelSearchPaths: ["/Users/shared/models"], languageModelID: "local/model", maxKVSize: 8192)
         settings.serverAPIKey = "existing-key"

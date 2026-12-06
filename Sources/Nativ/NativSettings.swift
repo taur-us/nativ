@@ -1187,6 +1187,29 @@ struct NativSettings: Codable, Equatable {
         )
     }
 
+    func applying(_ profile: ChatSettingsProfile) -> NativSettings {
+        var settings = self
+        settings.temperature = profile.temperature
+        settings.topP = profile.topP
+        settings.topK = profile.topK
+        settings.minP = profile.minP
+        settings.repetitionPenaltyEnabled = profile.repetitionPenaltyEnabled
+        settings.repetitionPenalty = profile.repetitionPenalty
+        settings.maxTokens = profile.maxTokens
+        settings.thinkingEnabled = profile.thinkingEnabled
+        settings.thinkingBudgetEnabled = profile.thinkingBudgetEnabled
+        settings.thinkingBudget = profile.thinkingBudget
+        if !profile.systemPromptAddition.isEmpty {
+            settings.systemPrompt += (settings.systemPrompt.isEmpty ? "" : "\n\n") + profile.systemPromptAddition
+        }
+        return settings
+    }
+
+    func applyingSettingsProfile(id: UUID?) -> NativSettings {
+        guard let id, let profile = settingsProfiles.first(where: { $0.id == id }) else { return self }
+        return applying(profile)
+    }
+
     func modelProfile(for modelID: String) -> ModelConfigProfile? {
         modelConfigs[modelID]
     }
