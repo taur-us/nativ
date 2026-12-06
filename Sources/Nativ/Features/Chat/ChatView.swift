@@ -2025,6 +2025,11 @@ private struct ChatAgentStepCell: View {
             }
             return Text("The agent wants to work in this chat’s side pane. Review the action and arguments below before allowing it.")
         }
+        if message.toolName == ChatSuggestProfileToolRegistry.toolName,
+           let data = message.toolArguments?.data(using: .utf8),
+           let arguments = try? JSONDecoder().decode(ChatSuggestProfileToolArguments.self, from: data) {
+            return Text("Switch this chat to \(Text(verbatim: arguments.profile).bold())? \(Text(verbatim: arguments.reason))")
+        }
         if message.toolName == ChatSwitchModelToolRegistry.toolName {
             return Text(
                 "The model wants to switch to \(Text(verbatim: requestedModelID).bold()). The server restarts briefly; your session is kept."

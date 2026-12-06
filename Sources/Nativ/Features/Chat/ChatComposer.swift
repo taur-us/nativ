@@ -1702,6 +1702,7 @@ private struct ChatAccessComparison: View {
                 row("Generate or edit images", operation: .routine)
                 row("List models and view system/server stats", operation: .routine)
                 row("Switch models", operation: .sensitive)
+                row("Switch this chat's profile when the model suggests it", operation: .profileSuggestion)
                 row("Work pane: list, read, inspect, and list attachments", operation: .workPane)
                 row("Work pane: create and edit documents or code", operation: .workPane)
                 row("Browser: open, search, navigate, back, forward, reload", operation: .workPane)

@@ -74,6 +74,110 @@ private func makeCall(name: String, arguments: String = "{}") -> MLXChatToolCall
 }
 
 final class ChatToolRegistryTests: XCTestCase {
+    func testSuggestProfileIsOfferedOnlyWithProfilesAndListsTheirNames() throws {
+        XCTAssertFalse(ChatToolRegistry.definitions(canEditImage: false).contains {
+            $0.function.name == ChatSuggestProfileToolRegistry.toolName
+        })
+        let profiles = [ChatSettingsProfile(name: "Writing"), ChatSettingsProfile(name: "Precise")]
+        let definition = try XCTUnwrap(ChatToolRegistry.definitions(canEditImage: false, settingsProfiles: profiles)
+            .first { $0.function.name == ChatSuggestProfileToolRegistry.toolName })
+        for profile in profiles { XCTAssertTrue(definition.function.description.contains(profile.name)) }
+    }
+
+    func testSuggestProfileCannotBypassConsentThroughGenericDispatcher() async {
+        do {
+            _ = try await ChatToolDispatcher.execute(
+                call: makeCall(name: "suggest_profile", arguments: #"{"profile":"Writing","reason":"Prose"}"#),
+                context: makeContext()
+            )
+            XCTFail("Profile suggestions must use the chat's consent-gated path")
+        } catch {
+            XCTAssertTrue(error is ChatUnknownToolError)
+        }
+    }
+
+    @MainActor
+    func testSuggestProfileUnknownNameListsAvailableNamesWithoutApplying() throws {
+        let profiles = [ChatSettingsProfile(name: "Writing"), ChatSettingsProfile(name: "Precise")]
+        XCTAssertThrowsError(try ChatSuggestProfileToolExecutor().execute(
+            call: makeCall(name: "suggest_profile", arguments: #"{"profile":"Missing","reason":"Try it"}"#),
+            profiles: profiles, approved: true, apply: { _ in XCTFail("An unknown profile must not apply") }
+        )) { error in
+            for name in ["Missing", "Writing", "Precise"] { XCTAssertTrue(error.localizedDescription.contains(name)) }
+        }
+    }
+
+    @MainActor
+    func testSuggestProfileConfirmationChangesOnlyTheOriginatingChatAndPersistsIt() async throws {
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".lane/profile-tool-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ChatSessionStore(chatDirectory: directory)
+        let originalID = UUID()
+        let first = ChatSession(id: UUID(), title: "First", createdAt: .now, updatedAt: .now,
+                                messages: [.init(role: .user, content: "First")], settingsProfileID: originalID)
+        let second = ChatSession(id: UUID(), title: "Second", createdAt: .now, updatedAt: .now,
+                                 messages: [.init(role: .user, content: "Second")], settingsProfileID: originalID)
+        XCTAssertTrue(store.saveSession(first))
+        XCTAssertTrue(store.saveSession(second))
+        let chat = ChatViewModel(sessionDirectory: directory)
+        while chat.isLoadingSessions { await Task.yield() }
+        chat.selectSession(second.id)
+        var settings = NativSettings(temperature: 0.2)
+        let profile = ChatSettingsProfile(name: "Writing", settings: NativSettings(temperature: 0.8))
+        settings.settingsProfiles = [profile]
+        let originalSettings = settings
+        let result = try ChatSuggestProfileToolExecutor().execute(
+            call: makeCall(name: "suggest_profile", arguments: #"{"profile":"wRiTiNg","reason":"Creative prose"}"#),
+            profiles: settings.settingsProfiles, approved: true
+        ) { try chat.setSettingsProfile($0, in: first.id) }
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
+        XCTAssertEqual(payload["ok"] as? Bool, true)
+        XCTAssertEqual(store.loadSession(id: first.id)?.settingsProfileID, profile.id)
+        XCTAssertEqual(store.loadSession(id: second.id)?.settingsProfileID, originalID)
+        XCTAssertEqual(chat.currentSettingsProfileID, originalID)
+        XCTAssertEqual(settings, originalSettings)
+    }
+
+    @MainActor
+    func testSuggestProfileDeclineDoesNotApplyAnyChange() throws {
+        let profile = ChatSettingsProfile(name: "Writing")
+        let result = try ChatSuggestProfileToolExecutor().execute(
+            call: makeCall(name: "suggest_profile", arguments: #"{"profile":"Writing","reason":"Creative prose"}"#),
+            profiles: [profile], approved: false, apply: { _ in XCTFail("Decline must not apply") }
+        )
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
+        XCTAssertEqual(payload["ok"] as? Bool, false)
+        XCTAssertEqual(payload["declined"] as? Bool, true)
+    }
+
+    @MainActor
+    func testSuggestProfileAsksEveryTimeInEveryAccessMode() async {
+        let operation = ChatToolOperation.classify(
+            toolName: "suggest_profile", customKind: nil, workAction: nil, isMCP: false,
+            usesNativeFilesystem: false, protectedWrite: false, command: nil)
+        XCTAssertEqual(operation, .profileSuggestion)
+        let gate = ChatToolConsentGate()
+        for mode in ChatAccessMode.allCases {
+            for _ in 0..<2 {
+                let id = UUID()
+                var asked = false
+                let task = Task { @MainActor in
+                    await gate.authorize(operation, mode: mode, id: id, sessionID: UUID()) { asked = true }
+                }
+                for _ in 0..<1000 {
+                    if asked || task.isCancelled { break }
+                    await Task.yield()
+                }
+                XCTAssertTrue(asked, "Every suggestion must ask, including repeated suggestions in \(mode)")
+                XCTAssertEqual(gate.pendingCount, 1)
+                gate.confirm(id)
+                let outcome = await task.value
+                XCTAssertEqual(outcome, .approved)
+            }
+        }
+    }
+
     func testBuiltInToolsUseThePresentationOrder() {
         let names = ChatToolRegistry.definitions(canEditImage: false)
             .map(\.function.name)
@@ -1537,6 +1641,7 @@ final class ChatAccessModeTests: XCTestCase {
             (.routine, [false, false, false]), (.workPane, [true, false, false]),
             (.sensitive, [true, true, false]), (.command, [true, false, false]),
             (.flaggedCommand, [true, true, false]), (.external, [false, false, false]),
+            (.profileSuggestion, [true, true, true]),
         ]
         for (operation, expected) in cases {
             XCTAssertEqual(ChatAccessMode.allCases.map { $0.requiresApproval(for: operation) }, expected)

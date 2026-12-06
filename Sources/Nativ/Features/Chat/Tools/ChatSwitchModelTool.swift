@@ -1,6 +1,79 @@
 import Foundation
 import NativServerKit
 
+enum ChatSuggestProfileToolRegistry {
+    static let toolName = "suggest_profile"
+
+    static func definitions(profiles: [ChatSettingsProfile]) -> [MLXChatToolDefinition] {
+        guard !profiles.isEmpty else { return [] }
+        return [MLXChatToolDefinition(function: MLXChatFunctionDefinition(
+            name: toolName,
+            description: "Suggest switching this chat's settings profile. The user must confirm every suggestion, in every access mode. Available profiles: \(profiles.map(\.name).joined(separator: ", ")).",
+            parameters: .object([
+                "type": .string("object"),
+                "additionalProperties": .bool(false),
+                "properties": .object([
+                    "profile": .object([
+                        "type": .string("string"),
+                        "description": .string("Profile name, matched case-insensitively.")
+                    ]),
+                    "reason": .object([
+                        "type": .string("string"),
+                        "description": .string("A short reason for the user to consider this switch.")
+                    ])
+                ]),
+                "required": .array([.string("profile"), .string("reason")])
+            ])
+        ))]
+    }
+}
+
+struct ChatSuggestProfileToolArguments: Decodable {
+    let profile: String
+    let reason: String
+}
+
+struct ChatSuggestProfileToolExecutor {
+    @MainActor
+    func execute(
+        call: MLXChatToolCall, profiles: [ChatSettingsProfile], approved: Bool,
+        apply: (UUID) throws -> Void
+    ) throws -> String {
+        guard approved else { return declinedPayload() }
+        guard call.function?.name == ChatSuggestProfileToolRegistry.toolName,
+              let data = call.function?.arguments?.data(using: .utf8),
+              let arguments = try? JSONDecoder().decode(ChatSuggestProfileToolArguments.self, from: data) else {
+            throw ChatWorkError.invalid("The suggest_profile arguments were not valid JSON.")
+        }
+        guard let profile = profiles.first(where: { $0.name.caseInsensitiveCompare(arguments.profile) == .orderedSame }) else {
+            throw ChatWorkError.invalid("Unknown profile “\(arguments.profile)”. Available profiles: \(profiles.map(\.name).joined(separator: ", ")).")
+        }
+        try apply(profile.id)
+        return payload(ok: true, declined: false, profile: profile.name, error: nil)
+    }
+
+    func declinedPayload() -> String {
+        payload(ok: false, declined: true, profile: nil, error: "The user declined this profile switch.")
+    }
+
+    func failurePayload(error: Error) -> String {
+        payload(ok: false, declined: false, profile: nil, error: error.localizedDescription)
+    }
+
+    private func payload(ok: Bool, declined: Bool, profile: String?, error: String?) -> String {
+        struct Payload: Encodable {
+            let ok: Bool
+            let declined: Bool
+            let profile: String?
+            let error: String?
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? String(decoding: encoder.encode(Payload(ok: ok, declined: declined, profile: profile, error: error)), as: UTF8.self))
+            ?? #"{"ok":false,"error":"Profile suggestion failed."}"#
+    }
+}
+
 enum ChatSwitchModelToolRegistry {
     static let toolName = "switch_model"
 
