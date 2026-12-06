@@ -5,6 +5,36 @@ import XCTest
 @testable import NativServerKit
 
 final class NativSettingsTests: XCTestCase {
+    func testLegacySettingsPlistHasNoSettingsProfilesOrDefault() throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: [:], format: .xml, options: 0)
+        let settings = try PropertyListDecoder().decode(NativSettings.self, from: data)
+        XCTAssertEqual(settings.settingsProfiles, [])
+        XCTAssertNil(settings.defaultSettingsProfileID)
+    }
+
+    func testSettingsProfilesAndDefaultRoundTripInPlist() throws {
+        var settings = NativSettings(
+            maxTokens: 4096, temperature: 0.7, topK: 30, topP: 0.9, minP: 0.05,
+            repetitionPenaltyEnabled: true, repetitionPenalty: 1.3,
+            thinkingEnabled: true, thinkingBudgetEnabled: true, thinkingBudget: 2048
+        )
+        let profile = ChatSettingsProfile(name: "Writing", settings: settings, systemPromptAddition: "Be vivid.")
+        settings.settingsProfiles = [profile]
+        settings.defaultSettingsProfileID = profile.id
+        let data = try PropertyListEncoder().encode(settings)
+        let decoded = try PropertyListDecoder().decode(NativSettings.self, from: data)
+        XCTAssertEqual(decoded.settingsProfiles, [profile])
+        XCTAssertEqual(decoded.defaultSettingsProfileID, profile.id)
+    }
+
+    func testSettingsProfileMissingKeysDecodeWithDefaults() throws {
+        let defaults = ChatSettingsProfile()
+        let data = try PropertyListSerialization.data(fromPropertyList: [:], format: .xml, options: 0)
+        var profile = try PropertyListDecoder().decode(ChatSettingsProfile.self, from: data)
+        profile.id = defaults.id
+        XCTAssertEqual(profile, defaults)
+    }
+
     func testResetModelConfigurationKeepsFoldersSelectionsAndPersonalSettings() {
         var settings = NativSettings(modelSearchPath: "/Volumes/Models", additionalModelSearchPaths: ["/Users/shared/models"], languageModelID: "local/model", maxKVSize: 8192)
         settings.serverAPIKey = "existing-key"

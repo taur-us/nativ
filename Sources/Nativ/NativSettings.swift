@@ -405,6 +405,67 @@ struct ModelConfigProfile: Codable, Equatable {
     }
 }
 
+struct ChatSettingsProfile: Codable, Equatable, Identifiable {
+    var id: UUID
+    var name: String
+    var temperature: Double
+    var topP: Double
+    var topK: Int
+    var minP: Double
+    var repetitionPenaltyEnabled: Bool
+    var repetitionPenalty: Double
+    var maxTokens: Int
+    var thinkingEnabled: Bool
+    var thinkingBudgetEnabled: Bool
+    var thinkingBudget: Int
+    var systemPromptAddition: String
+
+    init(
+        id: UUID = UUID(), name: String = "Profile", settings: NativSettings = NativSettings(),
+        systemPromptAddition: String = ""
+    ) {
+        self.id = id
+        self.name = name
+        temperature = settings.temperature
+        topP = settings.topP
+        topK = settings.topK
+        minP = settings.minP
+        repetitionPenaltyEnabled = settings.repetitionPenaltyEnabled
+        repetitionPenalty = settings.repetitionPenalty
+        maxTokens = settings.maxTokens
+        thinkingEnabled = settings.thinkingEnabled
+        thinkingBudgetEnabled = settings.thinkingBudgetEnabled
+        thinkingBudget = settings.thinkingBudget
+        self.systemPromptAddition = systemPromptAddition
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, temperature, topP, topK, minP, repetitionPenaltyEnabled, repetitionPenalty
+        case maxTokens, thinkingEnabled, thinkingBudgetEnabled, thinkingBudget, systemPromptAddition
+    }
+
+    init(from decoder: Decoder) throws {
+        let defaults = ChatSettingsProfile()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? defaults.id
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? defaults.name
+        temperature = try container.decodeIfPresent(Double.self, forKey: .temperature) ?? defaults.temperature
+        topP = try container.decodeIfPresent(Double.self, forKey: .topP) ?? defaults.topP
+        topK = try container.decodeIfPresent(Int.self, forKey: .topK) ?? defaults.topK
+        minP = try container.decodeIfPresent(Double.self, forKey: .minP) ?? defaults.minP
+        repetitionPenaltyEnabled =
+            try container.decodeIfPresent(Bool.self, forKey: .repetitionPenaltyEnabled) ?? defaults.repetitionPenaltyEnabled
+        repetitionPenalty = try container.decodeIfPresent(Double.self, forKey: .repetitionPenalty) ?? defaults.repetitionPenalty
+        maxTokens = try container.decodeIfPresent(Int.self, forKey: .maxTokens) ?? defaults.maxTokens
+        thinkingEnabled = try container.decodeIfPresent(Bool.self, forKey: .thinkingEnabled) ?? defaults.thinkingEnabled
+        thinkingBudgetEnabled =
+            try container.decodeIfPresent(Bool.self, forKey: .thinkingBudgetEnabled) ?? defaults.thinkingBudgetEnabled
+        thinkingBudget = try container.decodeIfPresent(Int.self, forKey: .thinkingBudget) ?? defaults.thinkingBudget
+        systemPromptAddition =
+            try container.decodeIfPresent(String.self, forKey: .systemPromptAddition) ?? defaults.systemPromptAddition
+    }
+}
+
 struct NativPersonalization: Codable, Equatable {
     enum ConversationStyle: String, CaseIterable, Codable, Identifiable {
         case `default`, concise, friendly, professional, detailed
@@ -693,6 +754,8 @@ struct NativSettings: Codable, Equatable {
     var sidebarProjectsCollapsed: Bool
     var sidebarSessionsCollapsed: Bool
     var modelConfigs: [String: ModelConfigProfile]
+    var settingsProfiles: [ChatSettingsProfile] = []
+    var defaultSettingsProfileID: UUID? = nil
 
     init(
         modelSearchPath: String = Self.defaultModelSearchPath,
@@ -877,6 +940,7 @@ struct NativSettings: Codable, Equatable {
         case sidebarProjectsCollapsed
         case sidebarSessionsCollapsed
         case modelConfigs
+        case settingsProfiles, defaultSettingsProfileID
     }
 
     init(from decoder: Decoder) throws {
@@ -1044,6 +1108,9 @@ struct NativSettings: Codable, Equatable {
         modelConfigs =
             try container.decodeIfPresent([String: ModelConfigProfile].self, forKey: .modelConfigs)
             ?? defaults.modelConfigs
+        settingsProfiles =
+            try container.decodeIfPresent([ChatSettingsProfile].self, forKey: .settingsProfiles) ?? []
+        defaultSettingsProfileID = try container.decodeIfPresent(UUID.self, forKey: .defaultSettingsProfileID)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1105,6 +1172,8 @@ struct NativSettings: Codable, Equatable {
         try container.encode(sidebarProjectsCollapsed, forKey: .sidebarProjectsCollapsed)
         try container.encode(sidebarSessionsCollapsed, forKey: .sidebarSessionsCollapsed)
         try container.encode(modelConfigs, forKey: .modelConfigs)
+        try container.encode(settingsProfiles, forKey: .settingsProfiles)
+        try container.encodeIfPresent(defaultSettingsProfileID, forKey: .defaultSettingsProfileID)
     }
 
     var currentModelProfile: ModelConfigProfile {
