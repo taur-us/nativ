@@ -1036,7 +1036,23 @@ struct ChatComposer<ContextHeader: View>: View {
         [
             drafterPickerSection(for: modelID, profile: profile),
             reasoningPickerSection(for: modelID, profile: profile),
+            settingsProfilePickerSection,
         ].compactMap { $0 }
+    }
+
+    private var settingsProfilePickerSection: ComposerModelPickerSecondarySection? {
+        let profiles = model.settings.settingsProfiles
+        guard !profiles.isEmpty else { return nil }
+        let selected = profiles.first { $0.id == viewModel.currentSettingsProfileID }
+        return ComposerModelPickerSecondarySection(
+            id: "settings-profile",
+            title: "Profile",
+            selectedID: selected?.id.uuidString ?? "",
+            selectedLabel: selected?.name ?? "App settings",
+            options: [ComposerModelPickerSecondaryOption(id: "", title: "App settings", detail: "")]
+                + profiles.map { ComposerModelPickerSecondaryOption(id: $0.id.uuidString, title: $0.name, detail: "") },
+            onSelect: { viewModel.setSettingsProfile(UUID(uuidString: $0)) }
+        )
     }
 
     private func modelPickerProfile(for modelID: String) -> ModelConfigProfile {
@@ -1686,6 +1702,7 @@ private struct ChatAccessComparison: View {
                 row("Generate or edit images", operation: .routine)
                 row("List models and view system/server stats", operation: .routine)
                 row("Switch models", operation: .sensitive)
+                row("Switch this chat's profile when the model suggests it", operation: .profileSuggestion)
                 row("Work pane: list, read, inspect, and list attachments", operation: .workPane)
                 row("Work pane: create and edit documents or code", operation: .workPane)
                 row("Browser: open, search, navigate, back, forward, reload", operation: .workPane)

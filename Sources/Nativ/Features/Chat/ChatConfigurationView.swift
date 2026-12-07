@@ -838,7 +838,7 @@ private struct ChatConfigurationSection<Content: View>: View {
     }
 }
 
-private struct ConfigurationIntegerField: View {
+struct ConfigurationIntegerField: View {
     let title: String
     @Binding var value: Int
     let range: ClosedRange<Int>
@@ -861,7 +861,7 @@ private struct ConfigurationIntegerField: View {
     }
 }
 
-private struct ConfigurationDoubleField: View {
+struct ConfigurationDoubleField: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>

@@ -41,12 +41,14 @@ final class ControlPanelDependencies: ObservableObject {
     let chatSearch: ChatSearchLibrary
     let artifactTrash: ArtifactTrash
 
+    var defaultSettingsProfileID: () -> UUID? = { nil }
     lazy var chat = ChatViewModel(
         windowID: windowID,
         persistedDataChanges: persistedDataChanges,
         inferenceActivity: inferenceActivity,
         projectStore: projects,
-        searchLibrary: chatSearch
+        searchLibrary: chatSearch,
+        defaultSettingsProfileID: { [weak self] in self?.defaultSettingsProfileID() }
     )
     lazy var imageGeneration = ImageGenerationViewModel(
         windowID: windowID,

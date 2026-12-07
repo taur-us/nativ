@@ -106,7 +106,7 @@ struct ChatCapabilitiesSheet: View {
 
     private var nativeToolItems: [GlobalChatCapabilityItem] {
         var seenConfigurations = Set<ChatNativeToolConfiguration>()
-        return ChatToolRegistry.descriptors(canEditImage: false).compactMap { descriptor in
+        return ChatToolRegistry.descriptors(canEditImage: false, settingsProfiles: model.settings.settingsProfiles).compactMap { descriptor in
             let toolName = descriptor.definition.function.name
             guard !ChatToolRegistry.alwaysOnToolNames.contains(toolName) else { return nil }
             let configuration = descriptor.configuration

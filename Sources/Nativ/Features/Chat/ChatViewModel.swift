@@ -178,6 +178,7 @@ final class ChatViewModel: ObservableObject {
         var resumingResponseID: UUID? { resumingResponse?.id }
         var appendsToResponse: Bool { assistantMessageID == resumingResponseID }
         let settings: NativSettings
+        let profileBaseSettings: NativSettings
         let accessMode: ChatAccessMode
         let personalizationSnapshot: String
         var toolScope: ChatToolScope
@@ -337,14 +338,18 @@ final class ChatViewModel: ObservableObject {
     private var persistedDataChangeCancellable: AnyCancellable?
     private var pendingPersistedSessionIDs: Set<UUID> = []
 
+    private let defaultSettingsProfileID: () -> UUID?
+
     init(
         windowID: UUID = UUID(),
         persistedDataChanges: PersistedDataChangeHub = .init(),
         inferenceActivity: InferenceActivityCoordinator = .init(),
         projectStore: ChatProjectStore = .init(),
         sessionDirectory: URL? = nil,
-        searchLibrary: ChatSearchLibrary = .init()
+        searchLibrary: ChatSearchLibrary = .init(),
+        defaultSettingsProfileID: @escaping () -> UUID? = { nil }
     ) {
+        self.defaultSettingsProfileID = defaultSettingsProfileID
         self.windowID = windowID
         self.persistedDataChanges = persistedDataChanges
         self.inferenceActivity = inferenceActivity
@@ -365,7 +370,8 @@ final class ChatViewModel: ObservableObject {
                 title: ChatSession.newChatTitle,
                 createdAt: now,
                 updatedAt: now,
-                messages: []
+                messages: [],
+                settingsProfileID: defaultSettingsProfileID()
             )
         )
 
@@ -1465,7 +1471,8 @@ final class ChatViewModel: ObservableObject {
             createdAt: createdAt,
             updatedAt: createdAt,
             messages: [],
-            projectID: projectID
+            projectID: projectID,
+            settingsProfileID: defaultSettingsProfileID()
         )
 
         persistCurrentSession(updateTimestamp: false)
@@ -1618,6 +1625,29 @@ final class ChatViewModel: ObservableObject {
     }
 
     var currentAccessMode: ChatAccessMode { currentSession?.accessMode ?? .standard }
+
+    var currentSettingsProfileID: UUID? { currentSession?.settingsProfileID }
+
+    func setSettingsProfile(_ id: UUID?) {
+        guard !isLoadingSessions, let currentSessionID, canModifySession(currentSessionID),
+              !isCurrentSessionSending else { return }
+        try? setSettingsProfile(id, in: currentSessionID)
+    }
+
+    func setSettingsProfile(_ id: UUID?, in sessionID: UUID) throws {
+        guard var session = sessionID == currentSessionID ? currentSessionSnapshot
+                : storedSessions.first(where: { $0.id == sessionID }), canModifySession(sessionID) else {
+            throw ChatWorkError.unavailable
+        }
+        session.settingsProfileID = id
+        guard saveSession(session) else {
+            throw ChatWorkError.invalid("The profile could not be saved. Try again.")
+        }
+        if currentSessionID == sessionID { currentSession = session }
+        upsertStoredSession(session)
+        refreshSessionList()
+        objectWillChange.send()
+    }
 
     func setAccessMode(_ mode: ChatAccessMode) {
         guard !isLoadingSessions, let currentSessionID, canModifySession(currentSessionID), !isCurrentSessionSending,
@@ -2043,7 +2073,7 @@ final class ChatViewModel: ObservableObject {
         }
         if let error = settings.structuredOutputValidationError { throw ChatWorkError.invalid(error) }
         if let importedSystemPrompt = currentSession?.importedSystemPrompt { settings.systemPrompt = importedSystemPrompt }
-        return settings
+        return settings.applyingSettingsProfile(id: currentSession?.settingsProfileID)
     }
 
     /// All submissions save before generation. Composer state belongs to the caller.
@@ -2174,6 +2204,10 @@ final class ChatViewModel: ObservableObject {
         self.appModel = appModel
         documentOmissionsBySessionID[sessionID] = nil
         resumptionErrorsBySessionID[sessionID] = nil
+        var profileBaseSettings = appModel?.settings.normalized() ?? settings
+        let session = sessionID == currentSessionID ? currentSession
+            : storedSessions.first { $0.id == sessionID }
+        if let prompt = session?.importedSystemPrompt { profileBaseSettings.systemPrompt = prompt }
         requestQueue.append(
             QueuedChatRequest(
                 id: UUID(),
@@ -2182,6 +2216,7 @@ final class ChatViewModel: ObservableObject {
                 assistantMessageID: resumingResponse.flatMap { $0.toolCalls.isEmpty ? $0.id : nil } ?? UUID(),
                 resumingResponse: resumingResponse,
                 settings: settings,
+                profileBaseSettings: profileBaseSettings,
                 accessMode: (currentSession?.id == sessionID
                     ? currentSession?.accessMode
                     : storedSessions.first(where: { $0.id == sessionID })?.accessMode) ?? .standard,
@@ -3139,6 +3174,8 @@ final class ChatViewModel: ObservableObject {
                         content = ChatFileWriteToolExecutor().declinedPayload()
                     } else if toolName == ChatSwitchModelToolRegistry.toolName {
                         content = ChatSwitchModelToolExecutor().declinedPayload()
+                    } else if toolName == ChatSuggestProfileToolRegistry.toolName {
+                        content = ChatSuggestProfileToolExecutor().declinedPayload()
                     } else {
                         content = #"{"ok":false,"error":"The user declined to run this tool."}"#
                     }
@@ -3154,6 +3191,27 @@ final class ChatViewModel: ObservableObject {
                 try Task.checkCancellation()
                 let fileWriteApprovalGranted = protectedWrite
                 let terminalApprovalGranted = isNativeTerminal || workRequest?.action.isTerminalMutation == true
+
+                if toolName == ChatSuggestProfileToolRegistry.toolName {
+                    do {
+                        guard let appModel else { throw ChatWorkError.unavailable }
+                        let content = try ChatSuggestProfileToolExecutor().execute(
+                            call: toolCall, profiles: appModel.settings.settingsProfiles, approved: true
+                        ) { id in
+                            try setSettingsProfile(id, in: queuedRequest.sessionID)
+                            var settings = queuedRequest.profileBaseSettings
+                            settings.languageModelID = activeSettings.languageModelID
+                            settings.settingsProfiles = appModel.settings.settingsProfiles
+                            activeSettings = settings.applyingSettingsProfile(id: id)
+                        }
+                        updateToolMessage(toolMessageID, in: queuedRequest.sessionID, status: .succeeded,
+                                          content: content, attachments: [])
+                    } catch {
+                        updateToolMessage(toolMessageID, in: queuedRequest.sessionID, status: .failed,
+                                          content: ChatSuggestProfileToolExecutor().failurePayload(error: error), attachments: [])
+                    }
+                    continue
+                }
 
                 if toolName == ChatSwitchModelToolRegistry.toolName {
                     guard let appModel else {
@@ -3680,7 +3738,7 @@ final class ChatViewModel: ObservableObject {
         settings: NativSettings,
         scope: ChatToolScope
     ) -> [MLXChatToolDefinition] {
-        let definitions = ChatToolRegistry.definitions(canEditImage: canEditImage)
+        let definitions = ChatToolRegistry.definitions(canEditImage: canEditImage, settingsProfiles: settings.settingsProfiles)
             + settings.customTools.compactMap { try? $0.definition() }
             + (mcpHost?.toolDefinitions(projectScope: scope) ?? [])
         return definitions

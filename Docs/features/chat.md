@@ -28,6 +28,25 @@ exposes host capabilities to the model as consent-gated tools. Source lives in
 - The active model is chosen from the model picker; only language-capable models are
   selectable as the conversation model.
 
+## Settings profiles
+
+In **Settings → Profiles**, use **New from current settings** to save a named snapshot
+of sampling, maximum output, and thinking settings. Rename or edit any field there,
+optionally add text to append to the system prompt, and choose a default for new chats.
+Profiles do not include model-loading settings such as context size, KV-cache bits,
+or speculative decoding and drafter selection.
+
+Choose **Profile** in the composer's model picker to apply a profile to that chat only.
+**App settings** uses the current global settings; deleting a profile makes chats that
+used it fall back to app settings. Existing chats are not changed by the new-chat default.
+Switching to a profile with a different thinking setting makes an external engine
+re-read the conversation.
+
+When profiles exist, the model can call `suggest_profile` with a profile name and a
+short reason. Names are matched case-insensitively. Every suggestion requires your
+confirmation, even in **Full access**; declining leaves the chat unchanged. Confirming
+changes only the originating chat, never another chat or the app's global settings.
+
 ## Conversation compaction
 
 **Auto compact** is enabled by default in Model Configuration. With

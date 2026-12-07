@@ -127,13 +127,13 @@ struct ChatNativeToolDescriptor {
 }
 
 enum ChatToolRegistry {
-    static func definitions(canEditImage: Bool) -> [MLXChatToolDefinition] {
-        descriptors(canEditImage: canEditImage).map(\.definition)
+    static func definitions(canEditImage: Bool, settingsProfiles: [ChatSettingsProfile] = []) -> [MLXChatToolDefinition] {
+        descriptors(canEditImage: canEditImage, settingsProfiles: settingsProfiles).map(\.definition)
     }
 
     static let alwaysOnToolNames: Set<String> = [ChatWorkToolRegistry.toolName]
 
-    static func descriptors(canEditImage: Bool) -> [ChatNativeToolDescriptor] {
+    static func descriptors(canEditImage: Bool, settingsProfiles: [ChatSettingsProfile] = []) -> [ChatNativeToolDescriptor] {
         var tools = ChatImageToolRegistry.definitions(canEdit: canEditImage).map {
             ChatNativeToolDescriptor(
                 definition: $0,
@@ -154,6 +154,13 @@ enum ChatToolRegistry {
             ChatNativeToolDescriptor(
                 definition: $0,
                 displayDescription: "Change which model this chat uses.",
+                configuration: nil
+            )
+        }
+        tools += ChatSuggestProfileToolRegistry.definitions(profiles: settingsProfiles).map {
+            ChatNativeToolDescriptor(
+                definition: $0,
+                displayDescription: "Suggest a settings profile for this chat, always with your confirmation.",
                 configuration: nil
             )
         }
@@ -301,6 +308,9 @@ enum ChatToolDispatcher {
     ]
 
     private static let failureHandlers: [String: FailureHandler] = [
+        ChatSuggestProfileToolRegistry.toolName: { _, error in
+            ChatSuggestProfileToolExecutor().failurePayload(error: error)
+        },
         ChatWorkToolRegistry.toolName: { _, error in
             ChatWorkToolRegistry.failurePayload(error: error)
         },
@@ -633,6 +643,7 @@ enum ChatAccessMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .command: self == .standard
         case .flaggedCommand: self != .fullAccess
         case .external: false
+        case .profileSuggestion: true
         }
     }
 
@@ -641,6 +652,7 @@ enum ChatAccessMode: String, Codable, CaseIterable, Identifiable, Sendable {
 /// Classifies effects independently of the selected approval mode.
 enum ChatToolOperation: CaseIterable, Sendable {
     case routine, workPane, sensitive, command, flaggedCommand, external
+    case profileSuggestion
 
     /// `command` is the shell command the call would run, when it runs one.
     static func classify(
@@ -662,6 +674,7 @@ enum ChatToolOperation: CaseIterable, Sendable {
             let operation = work(workAction)
             return operation == .command ? checked(command) : operation
         }
+        if toolName == ChatSuggestProfileToolRegistry.toolName { return .profileSuggestion }
         if protectedWrite || toolName == ChatSwitchModelToolRegistry.toolName { return .sensitive }
         return .routine
     }
@@ -715,6 +728,8 @@ enum ChatToolPresentation {
             return serverStatsTitle(status: status)
         case ChatSwitchModelToolRegistry.toolName:
             return switchModelTitle(status: status)
+        case ChatSuggestProfileToolRegistry.toolName:
+            return status == .awaitingConsent ? "Switch profile?" : "Profile suggestion"
         case ChatWorkToolRegistry.toolName:
             return "Work pane"
         case ChatWebSearchToolRegistry.toolName:

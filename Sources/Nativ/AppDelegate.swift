@@ -153,7 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @MainActor UNUserNotif
     }
 
     func makeWindowState() -> NativWindowState {
-        NativWindowState(sharedDependencies: controlPanelDependencies)
+        let state = NativWindowState(sharedDependencies: controlPanelDependencies)
+        state.dependencies.defaultSettingsProfileID = { [weak model] in model?.settings.defaultSettingsProfileID }
+        return state
     }
 
     func rootView(for windowState: NativWindowState) -> some View {

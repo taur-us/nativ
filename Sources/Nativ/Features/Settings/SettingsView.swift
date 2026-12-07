@@ -45,6 +45,40 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     }
 }
 
+private struct SettingsProfileEditor: View {
+    @Binding var profile: ChatSettingsProfile
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("Name", text: $profile.name)
+                .textFieldStyle(.roundedBorder)
+            ConfigurationDoubleField(title: "Temperature", value: $profile.temperature, range: 0...2)
+            ConfigurationIntegerField(title: "Top K", value: $profile.topK, range: 0...10_000)
+            ConfigurationDoubleField(title: "Top P", value: $profile.topP, range: 0...1)
+            ConfigurationDoubleField(title: "Min P", value: $profile.minP, range: 0...1)
+            Toggle("Repetition penalty", isOn: $profile.repetitionPenaltyEnabled)
+            if profile.repetitionPenaltyEnabled {
+                ConfigurationDoubleField(title: "Penalty", value: $profile.repetitionPenalty, range: 0...4)
+            }
+            ConfigurationIntegerField(title: "Max output", value: $profile.maxTokens, range: 1...262_144)
+            Toggle("Enable Thinking", isOn: $profile.thinkingEnabled)
+            if profile.thinkingEnabled {
+                Toggle("Limit thinking", isOn: $profile.thinkingBudgetEnabled)
+                if profile.thinkingBudgetEnabled {
+                    ConfigurationIntegerField(title: "Budget", value: $profile.thinkingBudget, range: 1...262_144)
+                }
+            }
+            Text("System prompt addition")
+                .foregroundStyle(.secondary)
+            TextEditor(text: $profile.systemPromptAddition)
+                .font(.body)
+                .frame(minHeight: 80)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(.separator))
+                .accessibilityLabel("System prompt addition")
+        }
+    }
+}
+
 struct SettingsView: View {
     var model: NativModel
     @ObservedObject var chat: ChatViewModel
@@ -62,6 +96,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 24) {
                 pageHeader
                 generalSettings
+                profilesSettings
                 projectSettings
                 permissionSettings
                 advancedSettings
@@ -104,6 +139,58 @@ struct SettingsView: View {
             .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private var profilesSettings: some View {
+        @Bindable var model = model
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Profiles")
+                .font(.headline)
+
+            Text("Save request settings for individual chats. Model loading settings are not included.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            Picker("Default for new chats", selection: $model.settings.defaultSettingsProfileID) {
+                Text("App settings").tag(nil as UUID?)
+                ForEach(model.settings.settingsProfiles) { profile in
+                    Text(profile.name).tag(Optional(profile.id))
+                }
+            }
+
+            ForEach($model.settings.settingsProfiles) { $profile in
+                DisclosureGroup {
+                    SettingsProfileEditor(profile: $profile)
+                        .padding(.top, 8)
+                } label: {
+                    HStack {
+                        Text(profile.name)
+                        Spacer()
+                        Button("Delete", role: .destructive) {
+                            let id = profile.id
+                            model.settings.settingsProfiles.removeAll { $0.id == id }
+                            if model.settings.defaultSettingsProfileID == id {
+                                model.settings.defaultSettingsProfileID = nil
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .padding(14)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+
+            Button("New from current settings") {
+                let names = Set(model.settings.settingsProfiles.map(\.name))
+                var number = 1
+                while names.contains("Profile \(number)") { number += 1 }
+                model.settings.settingsProfiles.append(
+                    ChatSettingsProfile(name: "Profile \(number)", settings: model.settings)
+                )
+            }
+            .buttonStyle(.bordered)
+        }
     }
 
     private var generalSettings: some View {

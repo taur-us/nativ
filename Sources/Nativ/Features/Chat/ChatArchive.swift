@@ -35,6 +35,7 @@ struct ChatArchiveConversation: Codable, Equatable {
     var messages: [ChatTranscriptMessage]
     let imageGenerationModelID: String?
     let personalizationSnapshot: String?
+    let settingsProfileID: UUID?
 
     init(_ chat: ChatSession, includePersonalization: Bool = false) {
         title = chat.title
@@ -44,6 +45,7 @@ struct ChatArchiveConversation: Codable, Equatable {
         messages = chat.messages
         imageGenerationModelID = chat.imageGenerationModelID
         personalizationSnapshot = includePersonalization ? chat.personalizationSnapshot : nil
+        settingsProfileID = chat.settingsProfileID
     }
 }
 
@@ -171,7 +173,8 @@ enum ChatArchiveCodec {
             importedModelRepositoryID: archive.modelRepositoryID,
             importedSystemPrompt: archive.systemPrompt,
             // An omitted profile must not be replaced with the recipient's profile on the next send.
-            personalizationSnapshot: archive.chat.personalizationSnapshot ?? ""
+            personalizationSnapshot: archive.chat.personalizationSnapshot ?? "",
+            settingsProfileID: archive.chat.settingsProfileID
         )
     }
 
