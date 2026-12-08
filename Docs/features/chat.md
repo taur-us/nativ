@@ -442,6 +442,24 @@ Two paths produce images:
 `imageGeneration` and `imageEditing` are distinct model capabilities; editing requires a
 reference image and a model that supports it. See [Models](models.md) for capabilities.
 
+## Exporting a transcript
+
+Choose **Export Transcript…** in a chat's sidebar menu to save a readable document
+as **Markdown** (the default), **PDF**, **Word**, or **Plain text**. The existing
+**Export** item still saves a JSON archive for importing back into Nativ.
+
+The save dialog offers **Include a summary** (off), **Include thinking** (off),
+**Include tool calls and results** (on), and **Include images and attached files**
+(on). Message times and the model that wrote each reply are always included.
+PDF embeds images; Markdown, Word and plain text name them. Other attached files
+are named in every format.
+
+The optional summary is a separate request to the selected language model; the
+chat itself is unchanged. The server must be running and the model must have
+finished loading. A long chat is summarised in parts, then the notes are combined.
+Thinking is never sent for summarisation. You can cancel while the summary is
+being written; failed or canceled exports write no file.
+
 ## Artifacts
 
 Every image and document generated or uploaded across chats is collected in the **Artifacts**
