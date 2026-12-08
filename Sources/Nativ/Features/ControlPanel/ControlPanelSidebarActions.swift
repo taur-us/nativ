@@ -47,6 +47,9 @@ extension ControlPanelView {
             onExportFile: {
                 exportRecentConversation(recent)
             },
+            onExportTranscript: {
+                exportRecentTranscript(recent)
+            },
             onRevealInFinder: {
                 revealRecentSession(recent)
             },
@@ -87,6 +90,9 @@ extension ControlPanelView {
             },
             onExportFile: {
                 exportRecentConversation(recent)
+            },
+            onExportTranscript: {
+                exportRecentTranscript(recent)
             },
             onRevealInFinder: {
                 revealRecentSession(recent)
