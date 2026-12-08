@@ -133,6 +133,29 @@ struct ChatTranscriptExport: Sendable {
         return "\(text.prefix(limit))\n(shortened: \(limit) of \(text.count) characters)"
     }
 
+    static let summaryHeadingLevel = 3
+    static let messageHeadingLevel = 4
+    private static let deepestHeadingLevel = 6
+
+    /// Shift a Markdown text's ATX headings so the shallowest sits at `level`, keeping
+    /// their relative depth, so model-written headings stay below the export's own.
+    /// Headings in code blocks and setext headings are left as written.
+    static func nestingHeadings(_ markdown: String, under level: Int) -> String {
+        let headings = MarkdownParser.parse(markdown).filter { $0.kind == "heading" }
+        guard let shallowest = headings.map(\.level).min(), shallowest < level else { return markdown }
+        var lines = markdown.components(separatedBy: "\n")
+        for heading in headings where (1...lines.count).contains(heading.startLine) {
+            let line = lines[heading.startLine - 1]
+            let marks = line.drop { $0 == " " }
+            guard marks.hasPrefix("#") else { continue }
+            let depth = marks.prefix { $0 == "#" }.count
+            let nested = min(deepestHeadingLevel, depth + level - shallowest)
+            lines[heading.startLine - 1] = String(line.prefix(line.count - marks.count))
+                + String(repeating: "#", count: nested) + marks.dropFirst(depth)
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private static func fenced(_ text: String) -> String {
         let longest = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 != "`" })
             .map(\.count).max() ?? 0
@@ -154,7 +177,8 @@ struct ChatTranscriptExport: Sendable {
     private func textDocument(markdown: Bool) -> String {
         var sections = [(markdown ? "# " : "") + title, metadata]
         if let summary {
-            sections += [(markdown ? "## " : "") + "Summary", summary]
+            sections += [(markdown ? "## " : "") + "Summary",
+                         markdown ? Self.nestingHeadings(summary, under: Self.summaryHeadingLevel) : summary]
         }
         sections.append((markdown ? "## " : "") + "Transcript")
         for message in visibleMessages {
@@ -172,7 +196,8 @@ struct ChatTranscriptExport: Sendable {
                 }
                 if let status = message.toolStatus { sections.append("Status: \(status)") }
             } else if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                sections.append(message.content)
+                sections.append(markdown
+                    ? Self.nestingHeadings(message.content, under: Self.messageHeadingLevel) : message.content)
             }
             sections += message.attachments.map { "[\($0.isImage ? "Image" : "Attachment"): \($0.filename)]" }
         }
@@ -185,7 +210,8 @@ struct ChatTranscriptExport: Sendable {
         document.append(DocumentExportRenderer.text(metadata + "\n\n", size: 10))
         if let summary {
             document.append(DocumentExportRenderer.text("Summary\n", size: 16, bold: true))
-            DocumentExportRenderer.append(MarkdownParser.parse(summary), to: document)
+            DocumentExportRenderer.append(
+                MarkdownParser.parse(Self.nestingHeadings(summary, under: Self.summaryHeadingLevel)), to: document)
         }
         document.append(DocumentExportRenderer.text("Transcript\n", size: 16, bold: true))
         for message in visibleMessages {
@@ -209,7 +235,9 @@ struct ChatTranscriptExport: Sendable {
                     document.append(DocumentExportRenderer.text("Status: \(status)\n"))
                 }
             } else {
-                DocumentExportRenderer.append(MarkdownParser.parse(message.content), to: document)
+                DocumentExportRenderer.append(
+                    MarkdownParser.parse(Self.nestingHeadings(message.content, under: Self.messageHeadingLevel)),
+                    to: document)
             }
             for attachment in message.attachments {
                 document.append(DocumentExportRenderer.text("[\(attachment.isImage ? "Image" : "Attachment"): \(attachment.filename)]\n"))

@@ -63,6 +63,21 @@ final class ChatTranscriptExportTests: XCTestCase {
         XCTAssertLessThan(thinking.lowerBound, reply.lowerBound, "Thinking precedes its reply, as in the chat")
     }
 
+    func testModelHeadingsNestBelowTheExportsOwnHeadingsExceptInPlainText() throws {
+        let chat = session(messages: [ChatTranscriptMessage(role: .assistant, content: "## First\n### Sub\n###### Deep",
+                                                            modelID: "org/TestModel", createdAt: date)])
+        let summary = "# Notes\n## Topic\nText\n```\n# not a heading\n```"
+        let markdown = try text(ChatTranscriptExport(session: chat, summary: summary))
+        for expected in ["\n### Notes\n", "\n#### Topic\n", "\n# not a heading\n", "\n#### First\n", "\n##### Sub\n",
+                         "\n###### Deep"] {
+            XCTAssertTrue(markdown.contains(expected), expected)
+        }
+        XCTAssertEqual(markdown.components(separatedBy: "\n").filter { $0.hasPrefix("# ") }, ["# Planning", "# not a heading"])
+        let plain = try text(ChatTranscriptExport(session: chat, summary: summary), format: .text)
+        XCTAssertTrue(plain.contains("# Notes\n## Topic"), "Plain text keeps the model's text verbatim")
+        XCTAssertTrue(plain.contains("## First\n### Sub"))
+    }
+
     func testRepliesWithNothingToShowGetNoHeading() throws {
         let call = MLXChatToolCall(id: "call", function: MLXChatFunctionCall(name: "read_file", arguments: "{}"))
         var chat = session()
