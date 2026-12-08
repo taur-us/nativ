@@ -40,11 +40,11 @@ final class ChatTranscriptExportTests: XCTestCase {
         let session = session()
         let output = try text(ChatTranscriptExport(session: session, summary: "### Decisions\nKeep it."))
         XCTAssertTrue(output.hasPrefix("# Planning\n"))
-        for expected in ["Exported ", "## Summary", "### Decisions\nKeep it.", "## Transcript", "### You — ",
-                         "### org/TestModel — ", "### Error — ", "Keep **the plan**.", "Tool input", "Tool result", "Status: failed"] {
+        for expected in ["Exported ", "## Summary", "### Decisions\nKeep it.", "## Transcript", "### You · ",
+                         "### org/TestModel · ", "### Error · ", "Keep **the plan**.", "Tool input", "Tool result", "Status: failed"] {
             XCTAssertTrue(output.contains(expected), expected)
         }
-        let headings = output.components(separatedBy: "\n").filter { $0.hasPrefix("### ") && $0.contains(" — ") }
+        let headings = output.components(separatedBy: "\n").filter { $0.hasPrefix("### ") && $0.contains(" · ") }
         XCTAssertEqual(headings.count, session.messages.count)
         for message in session.messages {
             XCTAssertTrue(output.contains(message.createdAt.formatted(date: .abbreviated, time: .standard)))
@@ -58,6 +58,23 @@ final class ChatTranscriptExportTests: XCTestCase {
         let output = try text(ChatTranscriptExport(session: session(), options: options))
         XCTAssertTrue(output.contains("> Thinking (2.5 seconds)"))
         XCTAssertTrue(output.contains("> PRIVATE THINKING"))
+        let thinking = try XCTUnwrap(output.range(of: "> PRIVATE THINKING"))
+        let reply = try XCTUnwrap(output.range(of: "Keep **the plan**."))
+        XCTAssertLessThan(thinking.lowerBound, reply.lowerBound, "Thinking precedes its reply, as in the chat")
+    }
+
+    func testRepliesWithNothingToShowGetNoHeading() throws {
+        let call = MLXChatToolCall(id: "call", function: MLXChatFunctionCall(name: "read_file", arguments: "{}"))
+        var chat = session()
+        chat.messages.append(ChatTranscriptMessage(role: .assistant, content: " \n", reasoningContent: "Deciding",
+                                                   modelID: "OnlyTools", toolCalls: [call]))
+        for format: ChatTranscriptExportFormat in [.markdown, .text] {
+            let hidden = try text(ChatTranscriptExport(session: chat), format: format)
+            XCTAssertFalse(hidden.contains("OnlyTools"))
+            XCTAssertTrue(hidden.contains("Tool result"), "Tool messages keep their own headings")
+            let thinking = try text(ChatTranscriptExport(session: chat, options: .init(includeThinking: true)), format: format)
+            XCTAssertTrue(thinking.contains("OnlyTools"), "Shown thinking gives the reply something to show")
+        }
     }
 
     func testToolInputAndResultAreShortenedAtNamedCharacterLimits() throws {
@@ -98,7 +115,7 @@ final class ChatTranscriptExportTests: XCTestCase {
 
     func testTextHasTheSameContentWithoutStructuralMarkdown() throws {
         let output = try text(ChatTranscriptExport(session: session(), summary: "Saved summary"), format: .text)
-        for expected in ["Planning", "Exported ", "Summary\n", "Transcript\n", "You — ", "TestModel — ",
+        for expected in ["Planning", "Exported ", "Summary\n", "Transcript\n", "You · ", "TestModel · ",
                          "Keep **the plan**.", "Tool input", "Tool result", "Saved summary"] {
             XCTAssertTrue(output.contains(expected), expected)
         }

@@ -50,7 +50,6 @@ struct ChatTranscriptExport: Sendable {
         let content: String
         let thinking: String
         let thinkingDuration: TimeInterval?
-        let isAssistant: Bool
         let isTool: Bool
         let toolInput: String
         let toolStatus: String?
@@ -83,7 +82,7 @@ struct ChatTranscriptExport: Sendable {
             return Message(
                 speaker: speaker, time: message.createdAt, content: message.content,
                 thinking: message.reasoningContent, thinkingDuration: message.thinkingDuration,
-                isAssistant: message.role == .assistant, isTool: message.role == .tool,
+                isTool: message.role == .tool,
                 toolInput: message.toolArguments ?? "",
                 toolStatus: message.toolStatus == .succeeded ? nil
                     : message.toolStatus == .cancelled ? "canceled" : message.toolStatus?.rawValue,
@@ -106,10 +105,13 @@ struct ChatTranscriptExport: Sendable {
         return "\(name) - \(includeSummary ? "Summary and Transcript" : "Transcript").\(format.rawValue)"
     }
 
+    /// Tool messages follow the tools option; any other message needs something to show,
+    /// so a reply that only called tools has no heading of its own.
     private var visibleMessages: [Message] {
         messages.filter {
             if $0.isTool { return options.includeTools }
-            return !($0.isAssistant && !options.includeTools && $0.content.isEmpty && $0.attachments.isEmpty)
+            return !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !$0.attachments.isEmpty
+                || (options.includeThinking && !$0.thinking.isEmpty)
         }
     }
 
@@ -118,7 +120,7 @@ struct ChatTranscriptExport: Sendable {
     }
 
     private func heading(_ message: Message) -> String {
-        "\(message.speaker) — \(message.time.formatted(date: .abbreviated, time: .standard))"
+        "\(message.speaker) · \(message.time.formatted(date: .abbreviated, time: .standard))"
     }
 
     private func thinkingLabel(_ message: Message) -> String {
@@ -157,6 +159,11 @@ struct ChatTranscriptExport: Sendable {
         sections.append((markdown ? "## " : "") + "Transcript")
         for message in visibleMessages {
             sections.append((markdown ? "### " : "") + heading(message))
+            // Thinking comes before its reply, as in the chat.
+            if options.includeThinking, !message.thinking.isEmpty {
+                let value = thinkingLabel(message) + "\n\n" + message.thinking
+                sections.append(markdown ? value.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") : value)
+            }
             if message.isTool {
                 for (label, value, limit) in [("Input", message.toolInput, Self.toolInputLimit),
                                                ("Result", message.content, Self.toolResultLimit)] {
@@ -164,12 +171,8 @@ struct ChatTranscriptExport: Sendable {
                     sections += [label, markdown ? Self.fenced(value) : value]
                 }
                 if let status = message.toolStatus { sections.append("Status: \(status)") }
-            } else {
+            } else if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 sections.append(message.content)
-            }
-            if options.includeThinking, !message.thinking.isEmpty {
-                let value = thinkingLabel(message) + "\n\n" + message.thinking
-                sections.append(markdown ? value.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") : value)
             }
             sections += message.attachments.map { "[\($0.isImage ? "Image" : "Attachment"): \($0.filename)]" }
         }
@@ -187,15 +190,6 @@ struct ChatTranscriptExport: Sendable {
         document.append(DocumentExportRenderer.text("Transcript\n", size: 16, bold: true))
         for message in visibleMessages {
             document.append(DocumentExportRenderer.text(heading(message) + "\n", size: 12, bold: true))
-            if message.isTool {
-                document.append(DocumentExportRenderer.text("Input\n" + Self.shortened(message.toolInput, limit: Self.toolInputLimit) + "\n"))
-                document.append(DocumentExportRenderer.text("Result\n" + Self.shortened(message.content, limit: Self.toolResultLimit) + "\n"))
-                if let status = message.toolStatus {
-                    document.append(DocumentExportRenderer.text("Status: \(status)\n"))
-                }
-            } else {
-                DocumentExportRenderer.append(MarkdownParser.parse(message.content), to: document)
-            }
             if options.includeThinking, !message.thinking.isEmpty {
                 let thinking = NSMutableAttributedString(string: "")
                 thinking.append(DocumentExportRenderer.text(thinkingLabel(message) + "\n", bold: true))
@@ -207,6 +201,15 @@ struct ChatTranscriptExport: Sendable {
                 thinking.addAttributes([.foregroundColor: NSColor.gray, .paragraphStyle: paragraph],
                                        range: NSRange(location: 0, length: thinking.length))
                 document.append(thinking)
+            }
+            if message.isTool {
+                document.append(DocumentExportRenderer.text("Input\n" + Self.shortened(message.toolInput, limit: Self.toolInputLimit) + "\n"))
+                document.append(DocumentExportRenderer.text("Result\n" + Self.shortened(message.content, limit: Self.toolResultLimit) + "\n"))
+                if let status = message.toolStatus {
+                    document.append(DocumentExportRenderer.text("Status: \(status)\n"))
+                }
+            } else {
+                DocumentExportRenderer.append(MarkdownParser.parse(message.content), to: document)
             }
             for attachment in message.attachments {
                 document.append(DocumentExportRenderer.text("[\(attachment.isImage ? "Image" : "Attachment"): \(attachment.filename)]\n"))

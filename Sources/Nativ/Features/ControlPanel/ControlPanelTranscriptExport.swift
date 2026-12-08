@@ -65,7 +65,10 @@ extension ControlPanelView {
             } catch {
                 transcriptExportTitle = nil
                 transcriptExportTask = nil
-                chatImportAlert = .failed(error is CancellationError ? "Transcript export was canceled. No file was written." : error.localizedDescription)
+                // Cancel was the person's own choice; the request's cancellation error is not news.
+                if !Task.isCancelled {
+                    chatImportAlert = .failed(error.localizedDescription)
+                }
             }
         }
     }
@@ -82,6 +85,7 @@ private final class ChatTranscriptExportAccessory: NSObject {
     private let thinking = NSButton(checkboxWithTitle: "Include thinking", target: nil, action: nil)
     private let tools = NSButton(checkboxWithTitle: "Include tool calls and results", target: nil, action: nil)
     private let attachments = NSButton(checkboxWithTitle: "Include images and attached files", target: nil, action: nil)
+    private var suggestedName: String
 
     var format: ChatTranscriptExportFormat {
         ChatTranscriptExportFormat.allCases[formats.indexOfSelectedItem]
@@ -95,6 +99,7 @@ private final class ChatTranscriptExportAccessory: NSObject {
     init(panel: NSSavePanel, session: ChatSession) {
         self.panel = panel
         self.session = session
+        suggestedName = panel.nameFieldStringValue
         view = NSStackView()
         super.init()
         formats.addItems(withTitles: ChatTranscriptExportFormat.allCases.map(\.title))
@@ -123,7 +128,12 @@ private final class ChatTranscriptExportAccessory: NSObject {
 
     @objc private func updatePanel() {
         panel.allowedContentTypes = [format.contentType]
-        panel.nameFieldStringValue = ChatTranscriptExport.filename(
+        let name = ChatTranscriptExport.filename(
             title: session.displayTitle, includeSummary: options.includeSummary, format: format)
+        let current = panel.nameFieldStringValue
+        // Keep a name the person typed; only its extension follows the format.
+        panel.nameFieldStringValue = current == suggestedName
+            ? name : (current as NSString).deletingPathExtension + "." + format.rawValue
+        suggestedName = name
     }
 }
