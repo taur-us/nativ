@@ -29,11 +29,15 @@ extension ControlPanelView {
             do {
                 var document = document
                 if options.includeSummary, let modelID = settings.languageModelID {
-                    var contextSize: Int?
+                    // Same window as chat requests: the server's limit for the loaded model,
+                    // narrowed by the model's own configuration when it is stored locally.
+                    var contextSize = try? await NativResponsesClient(
+                        baseURL: settings.serverBaseURL, apiKey: settings.serverAPIKey, tenant: sessionID.uuidString
+                    ).contextLimit(for: modelID)
                     for path in settings.localModelSearchPaths.all {
                         let metadata = await LocalModelDiscovery.configurationMetadata(repoID: modelID, path: path)
                         if let size = metadata?.contextSize, size > 0 {
-                            contextSize = size
+                            contextSize = min(contextSize ?? size, size)
                             break
                         }
                     }

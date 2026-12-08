@@ -238,7 +238,7 @@ final class ChatTranscriptExportTests: XCTestCase {
 
     func testLongSummaryPacksWholeMessagesWithinBudgetThenMergesOnce() async throws {
         let contextSize = 7_000
-        let budget = AudioSummaryGenerator.transcriptBudget(contextSize: contextSize, maxTokens: 512,
+        let budget = ChatTranscriptSummaryGenerator.transcriptBudget(contextSize: contextSize, maxTokens: 512,
             prompt: ChatTranscriptSummaryGenerator.mergeInstructions)
         let messages = (0..<12).map { "You \($0): " + String(repeating: "word ", count: 45) }
         var requests: [MLXChatCompletionRequest] = []
@@ -258,6 +258,68 @@ final class ChatTranscriptExportTests: XCTestCase {
         }
         XCTAssertEqual(requests.last?.messages.first?.textContent, ChatTranscriptSummaryGenerator.mergeInstructions)
         XCTAssertEqual(requests.filter { $0.messages.first?.textContent == ChatTranscriptSummaryGenerator.mergeInstructions }.count, 1)
+    }
+
+    /// Opt-in local integration check. Reads a copy of a saved chat and sends only
+    /// summary requests to the given server; writes the summary to the given file.
+    func testSavedChatSummaryWithLocalModel() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["NATIV_CHAT_SUMMARY_TEST_SESSION"],
+              let output = environment["NATIV_CHAT_SUMMARY_TEST_OUTPUT"],
+              let model = environment["NATIV_CHAT_SUMMARY_TEST_MODEL"] else {
+            throw XCTSkip("Set NATIV_CHAT_SUMMARY_TEST_SESSION, OUTPUT and MODEL to run local model validation")
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let session = try decoder.decode(ChatSession.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        let client = NativChatClient(baseURL: URL(string: environment["NATIV_CHAT_SUMMARY_TEST_URL"] ?? "http://127.0.0.1:8080")!,
+                                     apiKey: "", resourceTimeout: 1_800)
+        let summary = try await ChatTranscriptSummaryGenerator.generate(
+            transcript: ChatTranscriptSummaryGenerator.transcriptMessages(session.messages), modelID: model,
+            maxTokens: 2_048, contextSize: environment["NATIV_CHAT_SUMMARY_TEST_CONTEXT"].flatMap(Int.init),
+            complete: client.completeChat)
+        XCTAssertTrue(summary.contains("### "))
+        let export = ChatTranscriptExport(session: session, options: .init(includeSummary: true), summary: summary)
+        try export.data(format: .markdown).write(to: URL(fileURLWithPath: output))
+    }
+
+    func testAConversationThatFitsALargeWindowIsSummarisedInOneRequest() async throws {
+        let budget = ChatTranscriptSummaryGenerator.transcriptBudget(contextSize: 262_144, maxTokens: 512,
+            prompt: ChatTranscriptSummaryGenerator.mergeInstructions)
+        XCTAssertGreaterThan(budget, 200_000, "Chat summaries have no fixed cap below the model's window")
+        XCTAssertEqual(ChatTranscriptSummaryGenerator.transcriptBudget(contextSize: nil, maxTokens: 512, prompt: ""),
+                       AudioSummaryGenerator.transcriptBudget(contextSize: nil, maxTokens: 512, prompt: ""))
+        let messages = (0..<200).map { "You \($0): " + String(repeating: "word ", count: 100) }
+        XCTAssertGreaterThan(messages.joined(separator: "\n\n").utf8.count, 100_000)
+        var requests: [MLXChatCompletionRequest] = []
+        _ = try await ChatTranscriptSummaryGenerator.generate(transcript: messages, modelID: "selected", maxTokens: 512,
+            contextSize: 262_144) { request in
+                requests.append(request)
+                return self.completion()
+            }
+        XCTAssertEqual(requests.count, 1)
+    }
+
+    func testNotesTooLongForOneMergeAreCombinedInRounds() async throws {
+        let contextSize = 7_000
+        let budget = ChatTranscriptSummaryGenerator.transcriptBudget(contextSize: contextSize, maxTokens: 512,
+            prompt: ChatTranscriptSummaryGenerator.mergeInstructions)
+        let messages = (0..<8).map { "You \($0): " + String(repeating: "word ", count: 45) }
+        let note = String(repeating: "n", count: budget / 2 - 10)
+        var requests: [MLXChatCompletionRequest] = []
+        let result = try await ChatTranscriptSummaryGenerator.generate(transcript: messages, modelID: "selected",
+            maxTokens: 512, contextSize: contextSize) { request in
+                requests.append(request)
+                return self.completion(request.messages.first?.textContent == ChatTranscriptSummaryGenerator.mergeInstructions
+                    && requests.count == 15 ? "Final" : note)
+            }
+        let merges = requests.filter { $0.messages.first?.textContent == ChatTranscriptSummaryGenerator.mergeInstructions }
+        XCTAssertEqual(requests.count - merges.count, 8, "One request per chunk")
+        XCTAssertEqual(merges.count, 7, "Eight notes merge in pairs: four, then two, then one")
+        XCTAssertEqual(result, "Final")
+        for request in requests {
+            XCTAssertLessThanOrEqual(try XCTUnwrap(request.messages.last?.textContent).utf8.count, budget)
+        }
     }
 
     func testOnlyAnIndividuallyOversizedMessageIsSplitWithoutLosingUnicode() {

@@ -456,7 +456,8 @@ are named in every format.
 
 The optional summary is a separate request to the selected language model; the
 chat itself is unchanged. The server must be running and the model must have
-finished loading. A long chat is summarised in parts, then the notes are combined.
+finished loading. A chat that fits the model's context window is summarised in one
+request; a longer one is summarised in parts, then the notes are combined.
 Thinking is never sent for summarisation. You can cancel while the summary is
 being written; failed or canceled exports write no file.
 

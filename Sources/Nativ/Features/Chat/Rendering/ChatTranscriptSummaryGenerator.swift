@@ -13,6 +13,11 @@ enum ChatTranscriptSummaryGenerator {
         """
     static let mergeInstructions = instructions + "\nCombine these chronological section notes into one coherent summary without repetition."
 
+    private static let minimumOutputTokens = 4_096
+    private static let reservedTokens = 2_048
+    private static let minimumBudget = 256
+    private static let noteSeparator = "\n\n---\n\n"
+
     enum SummaryError: LocalizedError {
         case incomplete
         case empty
@@ -53,8 +58,19 @@ enum ChatTranscriptSummaryGenerator {
         return result
     }
 
+    /// UTF-8 bytes stand in for tokens, as in voice summaries. Unlike voice summaries
+    /// there is no fixed cap: every request reads its text cold, so one request is
+    /// faster than several whenever the conversation fits the model's window.
+    static func transcriptBudget(contextSize: Int?, maxTokens: Int, prompt: String) -> Int {
+        guard let contextSize, contextSize > 0 else {
+            return AudioSummaryGenerator.transcriptBudget(contextSize: nil, maxTokens: maxTokens, prompt: prompt)
+        }
+        return max(minimumBudget,
+                   contextSize - max(minimumOutputTokens, maxTokens) - prompt.utf8.count - reservedTokens)
+    }
+
     /// Pack complete messages first; split only a message that cannot fit alone.
-    static func chunks(_ messages: [String], budget: Int) -> [String] {
+    static func chunks(_ messages: [String], budget: Int, separator: String = "\n\n") -> [String] {
         var result: [String] = [], current = ""
         for message in messages {
             var pieces: [String] = [], piece = ""
@@ -67,11 +83,11 @@ enum ChatTranscriptSummaryGenerator {
             }
             if !piece.isEmpty { pieces.append(piece) }
             for piece in pieces {
-                if !current.isEmpty, current.utf8.count + 2 + piece.utf8.count > budget {
+                if !current.isEmpty, current.utf8.count + separator.utf8.count + piece.utf8.count > budget {
                     result.append(current)
                     current = ""
                 }
-                current += (current.isEmpty ? "" : "\n\n") + piece
+                current += (current.isEmpty ? "" : separator) + piece
             }
         }
         if !current.isEmpty { result.append(current) }
@@ -82,19 +98,22 @@ enum ChatTranscriptSummaryGenerator {
         transcript: [String], modelID: String, maxTokens: Int, contextSize: Int? = nil,
         complete: (MLXChatCompletionRequest) async throws -> MLXChatCompletion
     ) async throws -> String {
-        let budget = AudioSummaryGenerator.transcriptBudget(
-            contextSize: contextSize, maxTokens: maxTokens, prompt: mergeInstructions)
-        let chunks = chunks(transcript, budget: budget)
+        let budget = transcriptBudget(contextSize: contextSize, maxTokens: maxTokens, prompt: mergeInstructions)
         var notes: [String] = []
-        for chunk in chunks {
+        for chunk in chunks(transcript, budget: budget) {
             notes.append(try await completeNotes(request(
                 modelID: modelID, system: instructions, source: chunk, maxTokens: maxTokens), complete: complete))
         }
-        if notes.count > 1 {
-            let source = notes.joined(separator: "\n\n---\n\n")
-            guard source.utf8.count <= budget else { throw SummaryError.mergeTooLong }
-            return try await completeNotes(request(
-                modelID: modelID, system: mergeInstructions, source: source, maxTokens: maxTokens), complete: complete)
+        // Merge in rounds: notes that do not fit one request are combined in groups first.
+        while notes.count > 1 {
+            let groups = chunks(notes, budget: budget, separator: noteSeparator)
+            guard groups.count < notes.count else { throw SummaryError.mergeTooLong }
+            var merged: [String] = []
+            for group in groups {
+                merged.append(try await completeNotes(request(
+                    modelID: modelID, system: mergeInstructions, source: group, maxTokens: maxTokens), complete: complete))
+            }
+            notes = merged
         }
         guard let note = notes.first else { throw SummaryError.empty }
         return note
@@ -105,7 +124,7 @@ enum ChatTranscriptSummaryGenerator {
             model: modelID, messages: [
                 MLXChatMessage(role: "system", content: system),
                 MLXChatMessage(role: "user", content: source),
-            ], maxTokens: max(4_096, maxTokens), temperature: 0.2, topK: 0, topP: 1, minP: 0,
+            ], maxTokens: max(minimumOutputTokens, maxTokens), temperature: 0.2, topK: 0, topP: 1, minP: 0,
             enableThinking: false)
     }
 
