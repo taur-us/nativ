@@ -19,6 +19,7 @@ struct ControlPanelRecentSessionRow: View {
     let onDelete: () -> Void
     let onCopyConversation: () -> Void
     let onExportFile: () -> Void
+    let onExportTranscript: () -> Void
     let onRevealInFinder: () -> Void
     let onRename: (String) -> Void
     let onTogglePin: () -> Void
@@ -196,6 +197,9 @@ struct ControlPanelRecentSessionRow: View {
                 onExportFile()
             } label: {
                 Label("Export", systemImage: "square.and.arrow.up")
+            }
+            Button(action: onExportTranscript) {
+                Label("Export Transcript…", systemImage: "doc.text")
             }
         }
 

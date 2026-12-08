@@ -55,6 +55,8 @@ struct ControlPanelView: View {
     @State var chatDeletionErrorMessage: String?
     @State var isConfirmingBulkDelete = false
     @State var chatImportAlert: ChatImportAlert?
+    @State var transcriptExportTask: Task<Void, Never>?
+    @State var transcriptExportTitle: String?
     @State var chatLibrarySearch = ChatLibrarySearchState()
 
     var chat: ChatViewModel { dependencies.chat }
@@ -159,6 +161,20 @@ struct ControlPanelView: View {
         .toolbar(removing: .title)
         .frame(minWidth: 1040, minHeight: 600)
         .environment(\.chatLibrarySearch, chatLibrarySearch)
+        .sheet(isPresented: Binding(
+            get: { transcriptExportTitle != nil },
+            set: { if !$0 { transcriptExportTask?.cancel() } }
+        )) {
+            VStack(spacing: 16) {
+                Text("Exporting “\(transcriptExportTitle ?? "")”").font(.headline)
+                Text("Writing the summary…").foregroundStyle(.secondary)
+                ProgressView().controlSize(.small)
+                Button("Cancel", role: .cancel) { transcriptExportTask?.cancel() }
+            }
+            .padding(24)
+            .frame(width: 360)
+            .interactiveDismissDisabled()
+        }
         .sheet(isPresented: $chatLibrarySearch.isPresented) {
             ChatLibrarySearchPopup(search: chatLibrarySearch, chat: chat, artifacts: artifacts,
                 fileIndex: dependencies.fileIndex, onSelect: openChatSearchResult) { files, selection in

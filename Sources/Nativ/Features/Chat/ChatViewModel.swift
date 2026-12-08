@@ -477,6 +477,11 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
+    func transcriptExportSnapshot(for sessionID: UUID) -> ChatSession? {
+        sessionID == currentSessionID
+            ? currentSessionSnapshot : storedSessions.first { $0.id == sessionID }
+    }
+
     func searchSnapshot(in sessionID: UUID) -> ChatLibrarySearchSession? {
         let session = sessionID == currentSessionID
             ? currentSessionSnapshot : storedSessions.first { $0.id == sessionID }
