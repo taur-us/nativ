@@ -399,7 +399,7 @@ enum ChatToolUsageKind: Hashable {
         }
     }
 
-    private func activityName(count: Int) -> String {
+    func activityName(count: Int) -> String {
         switch self {
         case .imageGeneration:
             count == 1 ? "image generation" : "image generations"

@@ -1084,6 +1084,26 @@ final class ChatSessionSynchronizationTests: XCTestCase {
         XCTAssertEqual(receiver.messages, selected.messages)
     }
 
+    func testConversationTextLabelsEachToolResultByItsTool() async throws {
+        var chat = session("Tools")
+        chat.messages += [
+            ChatTranscriptMessage(role: .tool, content: "Three results", toolName: ChatWebSearchToolRegistry.toolName),
+            ChatTranscriptMessage(role: .tool, content: "exit 0", toolName: ChatTerminalToolRegistry.toolName),
+            ChatTranscriptMessage(role: .tool, content: "A lighthouse", toolName: ChatImageToolRegistry.generateToolName),
+            ChatTranscriptMessage(role: .tool, content: "Pages 1-2", toolName: "mcp__docs__read_pdf"),
+        ]
+        let fixture = try fixture([chat])
+        let receiver = subject(fixture)
+        try await loaded(receiver)
+
+        let text = try XCTUnwrap(receiver.conversationText(for: chat.id))
+
+        XCTAssertTrue(text.contains("Web search:\nThree results"), text)
+        XCTAssertTrue(text.contains("Command:\nexit 0"), text)
+        XCTAssertTrue(text.contains("Image generation:\nA lighthouse"), text)
+        XCTAssertTrue(text.contains("Read pdf:\nPages 1-2"), text)
+    }
+
     func testPublicReloadStillReadsTheEntireLibrary() async throws {
         let current = session("Current", age: 2)
         var other = session("Before")

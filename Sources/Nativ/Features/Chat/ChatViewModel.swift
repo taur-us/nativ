@@ -1920,10 +1920,8 @@ final class ChatViewModel: ObservableObject {
                     message.modelID.map { NativFormatting.truncateModelName($0, maxLength: 60) }
                     ?? "Assistant"
             case .tool:
-                speaker =
-                    message.toolName == ChatImageToolRegistry.editToolName
-                    ? "Image edit"
-                    : "Image generation"
+                let activity = ChatToolUsageKind(toolName: message.toolName).activityName(count: 1)
+                speaker = activity.prefix(1).uppercased() + activity.dropFirst()
             case .error:
                 speaker = "Error"
             }
